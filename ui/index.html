@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VI-unlock</title>
+<style>
+:root{
+  --bg:#121316;--card:#1a1c21;--input:#13151a;--border:#292d36;
+  --text:#e8eaed;--muted:#8f96a3;--blue:#3b82f6;--green:#22c55e;--amber:#f59e0b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  font-size:14px;line-height:1.45;padding:18px 14px 48px;
+}
+.wrap{max-width:640px;margin:0 auto}
+header{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid var(--border);
+}
+.title{display:flex;align-items:baseline;gap:8px}
+.title h1{font-size:19px;font-weight:700;letter-spacing:-.01em}
+.title span{font-size:12px;color:var(--muted)}
+.status{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+.fps{color:var(--green);font-weight:700;font-variant-numeric:tabular-nums}
+.meta{font-size:12.5px;color:var(--muted);margin-bottom:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.meta b{color:var(--text);font-weight:600}
+
+.err{
+  display:none;background:#2a2112;border:1px solid #6b4e16;border-radius:8px;
+  padding:11px 13px;margin-bottom:14px;font-size:13px;color:#fcd34d;
+}
+.err.show{display:block}
+.err a{color:#fff;font-weight:600;margin-left:6px}
+
+section{background:var(--card);border:1px solid var(--border);border-radius:10px;margin-bottom:12px;overflow:hidden}
+.sec-h{padding:10px 14px;font-size:12px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--border);display:flex;justify-content:space-between}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-top:1px solid var(--border)}
+.row:first-child{border-top:0}
+.lbl{font-weight:500}
+.sub{font-size:12px;color:var(--muted);margin-top:2px}
+.grp{display:flex;gap:4px;flex-wrap:wrap}
+.grp button{
+  background:var(--input);border:1px solid var(--border);color:var(--muted);
+  border-radius:6px;padding:6px 10px;font-size:12.5px;font-weight:600;cursor:pointer;
+}
+.grp button:hover{color:var(--text);border-color:#3b4150}
+.grp button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+
+.chk{
+  width:44px;height:24px;border-radius:99px;border:1px solid var(--border);
+  background:var(--input);position:relative;cursor:pointer;flex:none;
+}
+.chk::after{
+  content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;
+  border-radius:50%;background:#cbd5e1;transition:.14s;
+}
+.chk.on{background:var(--blue);border-color:var(--blue)}
+.chk.on::after{transform:translateX(20px);background:#fff}
+
+.rng{display:flex;align-items:center;gap:10px;min-width:170px}
+.rng input{flex:1;accent-color:var(--blue);cursor:pointer}
+.rng span{font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--text);min-width:34px;text-align:right}
+
+details{background:var(--card);border:1px solid var(--border);border-radius:10px;margin-bottom:12px}
+summary{padding:11px 14px;font-weight:600;font-size:13.5px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--muted);font-size:16px}
+details[open] summary{border-bottom:1px solid var(--border)}
+details[open] summary::after{content:"\2212"}
+
+.tools{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.btns{display:flex;gap:6px;flex-wrap:wrap}
+.btn{
+  background:var(--input);border:1px solid var(--border);color:var(--text);
+  border-radius:6px;padding:6px 11px;font-size:12.5px;font-weight:600;
+  cursor:pointer;text-decoration:none;display:inline-block;
+}
+.btn:hover{border-color:#4b5563}
+.btn.rec{border-color:#ef4444;color:#fca5a5}
+pre{
+  background:var(--input);border:1px solid var(--border);border-radius:6px;
+  padding:10px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+  font-size:11.5px;color:#cbd5e1;max-height:260px;overflow:auto;white-space:pre-wrap;
+}
+footer{margin-top:16px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.msg{
+  position:fixed;bottom:16px;right:16px;background:#232730;border:1px solid #3c4352;
+  color:#fff;padding:8px 13px;border-radius:7px;font-size:12.5px;opacity:0;pointer-events:none;transition:.15s;
+}
+.msg.show{opacity:1}
+@media(max-width:560px){.row{flex-direction:column;align-items:flex-start}.rng{width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title">
+      <h1>VI-unlock</h1>
+      <span id="ver">v0.0.1</span>
+    </div>
+    <div class="status">
+      <span class="fps" id="fps">-- FPS</span>
+      <span id="gstat">Waiting for GTA VI</span>
+    </div>
+  </header>
+
+  <div class="meta" id="sysMeta"><span>Connecting...</span></div>
+
+  <div class="err" id="errBox">
+    <b>FSR 3.1 error:</b> <span id="errTxt"></span> &mdash; try restarting GTA VI once. If it keeps happening, open an issue on GitHub with your log.
+    <a href="/api/log?download=1">Download log</a>
+  </div>
+
+  <section>
+    <div class="sec-h"><span>FSR 3.1 Frame Generation</span><span id="fsrMsg">Idle</span></div>
+    <div id="mainRows"></div>
+  </section>
+
+  <section>
+    <div class="sec-h"><span>Image &amp; HUD</span><span>Live</span></div>
+    <div id="hudRows"></div>
+  </section>
+
+  <details>
+    <summary>Advanced settings</summary>
+    <div id="advRows"></div>
+    <div class="row">
+      <div><div class="lbl">Quick actions</div><div class="sub">Test PS5 connection or reset config</div></div>
+      <div class="btns">
+        <button class="btn" onclick="pingPs5()">Test notification</button>
+        <button class="btn" onclick="resetCfg()">Reset defaults</button>
+      </div>
+    </div>
+  </details>
+
+  <details id="logDet" ontoggle="if(this.open)loadLog()">
+    <summary>Benchmark &amp; logs</summary>
+    <div class="tools">
+      <div class="btns">
+        <button class="btn" id="benchBtn" onclick="toggleBench()">Start benchmark</button>
+        <button class="btn" onclick="copyBench()">Copy report</button>
+      </div>
+      <pre id="benchBox" style="max-height:110px">Start a benchmark while playing to record Avg FPS, 1% Low, and peak PS5 temps.</pre>
+      <div class="btns">
+        <button class="btn" id="srcBtn" onclick="swapLog()">Previous log</button>
+        <a class="btn" id="dlBtn" href="/api/log?download=1">Download</a>
+        <button class="btn" onclick="copyLog()">Copy</button>
+        <button class="btn" onclick="loadLog()">Refresh</button>
+      </div>
+      <pre id="logBox">Open this section to load log...</pre>
+      <div class="sub">Saved on PS5 at /data/vi-unlock/vi-unlock.log (previous run: vi-unlock-prev.log).</div>
+    </div>
+  </details>
+
+  <footer>
+    <span>VI-unlock by KacperFR (GPL-3.0)</span>
+    <span>FSR 3.1 core credit: ps5-fgng</span>
+  </footer>
+</div>
+
+<div class="msg" id="msg"></div>
+
+<script>
+let cfg={}, st={}, prevLog=false;
+let benchOn=false, benchT0=0, benchArr=[], pkC=0, pkS=0;
+
+function say(t){const m=document.getElementById('msg');m.textContent=t;m.classList.add('show');clearTimeout(m._t);m._t=setTimeout(()=>m.classList.remove('show'),1500);}
+async function save(t){await fetch('/api/config',{method:'POST',body:Object.entries(cfg).map(([k,v])=>k+'='+v).join('&')});if(t)say(t);}
+async function pingPs5(){await fetch('/api/notify',{method:'POST'});say('Notification sent');}
+async function resetCfg(){if(!confirm('Reset all settings to defaults?'))return;await fetch('/api/reset',{method:'POST'});await poll(true);say('Defaults restored');}
+
+function addRow(parent,l,s,ctrl){
+  const r=document.createElement('div');r.className='row';
+  r.innerHTML='<div><div class="lbl">'+l+'</div>'+(s?'<div class="sub">'+s+'</div>':'')+'</div>';
+  r.appendChild(ctrl);
+  parent.appendChild(r);
+}
+function mkSwitch(k,l){
+  const cur=+cfg[k]===1;
+  const b=document.createElement('button');b.className='chk'+(cur?' on':'');
+  b.onclick=()=>{cfg[k]=cur?0:1;draw();save(l+': '+(cfg[k]?'On':'Off'));};
+  return b;
+}
+function mkBtns(k,opts,l,extra){
+  const cur=cfg[k]!=null?+cfg[k]:opts[0][0];
+  const g=document.createElement('div');g.className='grp';
+  opts.forEach(([v,name,patch])=>{
+    const b=document.createElement('button');b.textContent=name;
+    if(cur===v)b.className='on';
+    b.onclick=()=>{cfg[k]=v;if(patch)Object.assign(cfg,patch);draw();save(l+': '+name+(extra?' '+extra:''));};
+    g.appendChild(b);
+  });
+  return g;
+}
+function mkRange(k,min,max,step,unit,l){
+  const cur=cfg[k]!=null?+cfg[k]:min;
+  const w=document.createElement('div');w.className='rng';
+  const inp=document.createElement('input');inp.type='range';inp.min=min;inp.max=max;inp.step=step;inp.value=cur;
+  const sp=document.createElement('span');sp.textContent=cur+unit;
+  inp.oninput=()=>{cfg[k]=+inp.value;sp.textContent=inp.value+unit;};
+  inp.onchange=()=>save(l+': '+cfg[k]+unit);
+  w.appendChild(inp);w.appendChild(sp);
+  return w;
+}
+
+function draw(){
+  const m=document.getElementById('mainRows');m.innerHTML='';
+  addRow(m,'Enable FSR 3.1','Turn on before launching GTA VI; toggle live in-game',mkSwitch('fsr3_enabled','FSR 3.1'));
+  addRow(m,'Frame rate mode','30\u219260 for 60Hz/Base PS5, 40/60\u2192120 for 120Hz',mkBtns('fsr3_mode',[
+    [0,'30\u219260',{fsr3_enabled:1,fsr3_anti_lag:0,fps:30}],
+    [1,'40\u2192120',{fsr3_enabled:1,fsr3_anti_lag:1,fps:40}],
+    [2,'60\u2192120',{fsr3_enabled:1,fsr3_anti_lag:1,fps:60}],
+    [3,'Unlocked',{fsr3_enabled:1,fps:60}]
+  ],'Mode'));
+  addRow(m,'Internal resolution','Auto uses 1080p on Base PS5 for locked 60 (restart game to apply)',mkBtns('render_res',[
+    [0,'Auto'],[1,'1080p'],[2,'1188p'],[3,'1260p'],[4,'1440p']
+  ],'Resolution','(restart GTA VI)'));
+
+  const h=document.getElementById('hudRows');h.innerHTML='';
+  addRow(h,'Anti-ghosting','Clean removes outline halos around characters',mkBtns('fsr3_anti_ghost',[[0,'Stock'],[1,'Clean'],[2,'Strong']],'Anti-ghosting'));
+  addRow(h,'Exact 4K UI masks','Keeps minimap and HUD sharp during frame gen',mkBtns('fsr3_ui_masks',[[0,'Off'],[1,'On'],[2,'Debug']],'UI masks'));
+  addRow(h,'Top-right HUD','Optional in-game FPS & stats counter',mkBtns('fsr3_overlay',[[0,'Off'],[1,'FPS'],[2,'Stats'],[3,'Graph']],'HUD'));
+  addRow(h,'HUD backdrop','0% = floating text only, 100% = dark box',mkRange('fsr3_hud_box',0,100,5,'%','HUD backdrop'));
+  addRow(h,'Sharpening','Post-pass sharpness strength',mkRange('fsr3_sharpen',0,100,4,'%','Sharpening'));
+
+  const a=document.getElementById('advRows');a.innerHTML='';
+  addRow(a,'Anti-lag pacer','Lower controller latency (best on 120Hz)',mkSwitch('fsr3_anti_lag','Anti-lag'));
+  addRow(a,'VRR pacing','Even flip spacing on VRR TVs',mkBtns('fsr3_vrr_pace',[[0,'Off'],[1,'Auto'],[2,'Force']],'VRR pacing'));
+  addRow(a,'Flip queue','1 = lowest lag, 2 = default, 3-4 = smoother',mkRange('fsr3_queue',1,4,1,'','Flip queue'));
+  addRow(a,'Scene cuts & menus','REAL avoids artifacts on cuts and pause screens',mkBtns('fsr3_scenes',[[0,'REAL'],[1,'BLEND'],[2,'MIXED']],'Scene cuts'));
+  addRow(a,'Color boost','Optional post-pass color tuning',mkBtns('fsr3_color',[[0,'Off'],[1,'Subtle'],[2,'Vivid'],[3,'Cinema']],'Color'));
+  addRow(a,'HDR output','Auto detects SDR vs 10-bit HDR',mkBtns('fsr3_hdr',[[0,'Auto'],[1,'10-bit'],[2,'8-bit']],'HDR'));
+  addRow(a,'Thermal warning','Notify on PS5 if CPU reaches 82\u00b0C',mkSwitch('thermal_guard','Thermal warning'));
+}
+
+function fmtBench(){
+  const s=Math.max(1,Math.round((Date.now()-benchT0)/1000));
+  const o=benchArr.map(x=>x.o).filter(v=>v>0), n=benchArr.map(x=>x.n).filter(v=>v>0);
+  if(!o.length)return 'Recording ('+s+'s)... waiting for active gameplay FPS.';
+  const avgO=(o.reduce((a,b)=>a+b,0)/o.length).toFixed(1);
+  const avgN=(n.reduce((a,b)=>a+b,0)/n.length).toFixed(1);
+  const sr=[...o].sort((a,b)=>a-b);
+  const l1=sr[Math.max(0,Math.floor(sr.length*0.01))];
+  return 'VI-unlock v'+(st.version||'')+' ('+s+'s) | '+(st.is_pro?'PS5 Pro':'PS5')+' FW '+(st.fw||'?')+' | GTA VI '+(st.game_ver||'?')+
+    '\nOutput FPS: avg '+avgO+' | 1% low '+l1+' | min '+sr[0]+' | max '+sr[sr.length-1]+
+    '\nNative FPS: avg '+avgN+' | Peak temp: CPU '+pkC+'\u00b0C / SoC '+pkS+'\u00b0C';
+}
+function toggleBench(){
+  benchOn=!benchOn;
+  const b=document.getElementById('benchBtn');
+  if(benchOn){benchT0=Date.now();benchArr=[];pkC=0;pkS=0;b.className='btn rec';b.textContent='Stop benchmark';document.getElementById('benchBox').textContent='Recording...';}
+  else{b.className='btn';b.textContent='Start benchmark';document.getElementById('benchBox').textContent=fmtBench();say('Benchmark stopped');}
+}
+async function copyBench(){try{await navigator.clipboard.writeText(document.getElementById('benchBox').textContent);say('Copied');}catch(e){}}
+function swapLog(){
+  prevLog=!prevLog;
+  document.getElementById('srcBtn').textContent=prevLog?'Current log':'Previous log';
+  document.getElementById('dlBtn').href=prevLog?'/api/log?prev=1&download=1':'/api/log?download=1';
+  loadLog();
+}
+async function loadLog(){try{document.getElementById('logBox').textContent=await fetch(prevLog?'/api/log?prev=1':'/api/log').then(r=>r.text());}catch(e){}}
+async function copyLog(){try{await navigator.clipboard.writeText(document.getElementById('logBox').textContent);say('Log copied');}catch(e){}}
+
+async function poll(init){
+  try{
+    const j=await fetch('/api/status').then(r=>r.json());
+    st=j;
+    document.getElementById('ver').textContent='v'+j.version;
+    document.getElementById('gstat').textContent=j.attached?('GTA VI '+j.game_ver+' (PID '+j.pid+(j.xom?' XOM':'')+')'):'Waiting for GTA VI';
+    const f=j.fsr3||{};
+    document.getElementById('fps').textContent=f.shown_fps>0?(f.game_fps+'\u2192'+f.shown_fps+' FPS'):'-- FPS';
+    document.getElementById('fsrMsg').textContent=f.msg||'Idle';
+    document.getElementById('sysMeta').innerHTML='<span><b>'+(j.is_pro?'PS5 Pro':'PS5')+'</b> '+j.model+' &middot; FW '+j.fw+(j.vrr===1?' &middot; VRR':'')+'</span><span>'+(j.cpu_c>0?('CPU '+j.cpu_c+'\u00b0C / SoC '+j.soc_c+'\u00b0C'):'')+'</span>';
+    const eb=document.getElementById('errBox');
+    if(f.state===5){eb.classList.add('show');document.getElementById('errTxt').textContent=f.msg||'failed to attach';}
+    else eb.classList.remove('show');
+    if(benchOn){
+      benchArr.push({o:f.shown_fps||0,n:f.game_fps||0});
+      if((j.cpu_c||0)>pkC)pkC=j.cpu_c;if((j.soc_c||0)>pkS)pkS=j.soc_c;
+      document.getElementById('benchBox').textContent=fmtBench();
+    }
+    if(init){cfg=j.config||{};draw();}
+  }catch(e){}
+}
+poll(true);
+setInterval(()=>poll(false),1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+*.o
+*.elf
+*.bin
+!tools/vi_font.bin
+src/gen_*.h
+build/
+dist/
+.DS_Store
