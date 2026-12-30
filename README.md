@@ -10,7 +10,7 @@ Supports **GTA VI `01.003.001`** and **`01.000–01.002`** across all three titl
 
 ## What it does
 
-- **AMD FSR 3.1 Frame Generation** — `30→60` (60Hz / Base PS5), `40→120` (3x, 120Hz), `60→120` (2x, Pro 120Hz), or `Unlocked` native.
+- **Dual Frame Generators (FSR 3.1 & MOTION)** — live-switchable in the Web UI between **AMD FSR 3.1** (least GPU time) and **MOTION** (native motion-vector + depth warp), supporting `30→60` (60Hz / Base PS5), `40→120` (3x, 120Hz), `60→120` (2x, Pro 120Hz), or `Unlocked` native.
 - **Auto 1080p scaling on Base PS5** — Base PS5 at stock `2560×1440` + FSR 3.1 compute dips to ~25→50 FPS (`39 ms`). `Auto` sets internal render to `1920×1080` on Base PS5 so it stays locked at `30→60 FPS`. Selectable in the Web UI (`Auto`, `1080p`, `1188p`, `1260p`, `1440p`).
 - **Anti-Ghosting & Exact 4K UI Masks** — `Clean` anti-ghosting and native UI masking are enabled by default so character outlines and the minimap stay sharp.
 - **Optional top-right HUD** — off by default. Clean anti-aliased sans-serif font, floating text (`30 + 30 → 60`) with adjustable backdrop opacity.

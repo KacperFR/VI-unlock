@@ -20,6 +20,7 @@ enum viu_fsr3_state {
 
 struct viu_fsr3_telemetry {
     uint32_t state;
+    uint32_t generator; /* 0=MOTION, 1=FSR 3.1 */
     uint32_t mode;
     uint32_t game_fps;
     uint32_t gen_fps;
@@ -29,6 +30,9 @@ struct viu_fsr3_telemetry {
     uint32_t hz120_granted;
     uint32_t upscaler_calls;
     uint32_t fsr3_frames;
+    uint32_t warp_frames;
+    uint32_t mix_frames;
+    uint32_t fsr3_state;
     uint32_t fail_code;
     char     status_msg[96];
 };

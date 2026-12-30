@@ -13,6 +13,7 @@
 void viu_config_defaults(struct viu_config *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->fsr3_enabled    = 1u;
+    cfg->fsr3_generator  = VIU_GEN_FSR3;
     cfg->fsr3_mode       = VIU_MODE_30_TO_60;
     cfg->fsr3_anti_ghost = 1u; /* Clean */
     cfg->fsr3_ui_masks   = 1u; /* Exact 4K UI Masks ON */
@@ -35,6 +36,7 @@ void viu_config_defaults(struct viu_config *cfg) {
 
 void viu_config_clamp(struct viu_config *cfg) {
     cfg->fsr3_enabled  = cfg->fsr3_enabled ? 1u : 0u;
+    if (cfg->fsr3_generator > VIU_GEN_FSR3) cfg->fsr3_generator = VIU_GEN_FSR3;
     if (cfg->fsr3_mode > VIU_MODE_UNLOCKED) cfg->fsr3_mode = VIU_MODE_30_TO_60;
     if (cfg->fsr3_anti_ghost > 2u) cfg->fsr3_anti_ghost = 1u;
     if (cfg->fsr3_ui_masks > 2u)   cfg->fsr3_ui_masks = 1u;
@@ -77,6 +79,8 @@ int viu_config_set_kv(struct viu_config *cfg, const char *key, const char *val) 
         return -1;
 
     if      (strcmp(key, "fsr3_enabled") == 0)    cfg->fsr3_enabled = (uint32_t)v;
+    else if (strcmp(key, "fsr3_generator") == 0 ||
+             strcmp(key, "generator") == 0)       cfg->fsr3_generator = (uint32_t)v;
     else if (strcmp(key, "fsr3_mode") == 0)       cfg->fsr3_mode = (uint32_t)v;
     else if (strcmp(key, "fsr3_anti_ghost") == 0) cfg->fsr3_anti_ghost = (uint32_t)v;
     else if (strcmp(key, "fsr3_ui_masks") == 0)   cfg->fsr3_ui_masks = (uint32_t)v;
@@ -139,6 +143,7 @@ int viu_config_save(const struct viu_config *cfg, const char *path) {
         return -1;
     fprintf(f,
         "fsr3_enabled=%u\n"
+        "fsr3_generator=%u\n"
         "fsr3_mode=%u\n"
         "fsr3_anti_ghost=%u\n"
         "fsr3_ui_masks=%u\n"
@@ -157,7 +162,7 @@ int viu_config_save(const struct viu_config *cfg, const char *path) {
         "fps=%u\n"
         "motion_blur=%u\n"
         "web_port=%u\n",
-        cfg->fsr3_enabled, cfg->fsr3_mode, cfg->fsr3_anti_ghost,
+        cfg->fsr3_enabled, cfg->fsr3_generator, cfg->fsr3_mode, cfg->fsr3_anti_ghost,
         cfg->fsr3_ui_masks, cfg->fsr3_hud, cfg->fsr3_scenes,
         cfg->fsr3_anti_lag, cfg->fsr3_vrr_pace, cfg->fsr3_queue,
         cfg->fsr3_sharpen, cfg->fsr3_color, cfg->fsr3_hdr,
@@ -178,12 +183,12 @@ int viu_config_save(const struct viu_config *cfg, const char *path) {
 
 int viu_config_to_json(const struct viu_config *cfg, char *buf, size_t cap) {
     return snprintf(buf, cap,
-        "{\"fsr3_enabled\":%u,\"fsr3_mode\":%u,\"fsr3_anti_ghost\":%u,"
+        "{\"fsr3_enabled\":%u,\"fsr3_generator\":%u,\"fsr3_mode\":%u,\"fsr3_anti_ghost\":%u,"
         "\"fsr3_ui_masks\":%u,\"fsr3_hud\":%u,\"fsr3_scenes\":%u,"
         "\"fsr3_anti_lag\":%u,\"fsr3_vrr_pace\":%u,\"fsr3_queue\":%u,"
         "\"fsr3_sharpen\":%u,\"fsr3_color\":%u,\"fsr3_hdr\":%u,"
         "\"fsr3_overlay\":%u,\"fsr3_hud_box\":%u,\"render_res\":%u,\"thermal_guard\":%u,\"fps\":%u,\"motion_blur\":%u,\"web_port\":%u}",
-        cfg->fsr3_enabled, cfg->fsr3_mode, cfg->fsr3_anti_ghost,
+        cfg->fsr3_enabled, cfg->fsr3_generator, cfg->fsr3_mode, cfg->fsr3_anti_ghost,
         cfg->fsr3_ui_masks, cfg->fsr3_hud, cfg->fsr3_scenes,
         cfg->fsr3_anti_lag, cfg->fsr3_vrr_pace, cfg->fsr3_queue,
         cfg->fsr3_sharpen, cfg->fsr3_color, cfg->fsr3_hdr,

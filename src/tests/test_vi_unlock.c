@@ -18,27 +18,40 @@ static void test_config_and_fsr3_mapping(void) {
 
     viu_config_defaults(&cfg);
     assert(cfg.fsr3_enabled == 1u);
+    assert(cfg.fsr3_generator == VIU_GEN_FSR3);
     assert(cfg.fsr3_mode == VIU_MODE_30_TO_60);
     assert(cfg.fsr3_anti_ghost == 1u);
     assert(cfg.fsr3_ui_masks == 1u);
 
     viu_fsr3_fill_cfg(&ng, &cfg);
     assert(ng.enabled == 1);
-    assert(ng.generator == 1); /* strictly FSR 3.1 */
+    assert(ng.generator == 1); /* default FSR 3.1 */
     assert(ng.pan_fix == 74 && ng.same_place == 1 && ng.hold_fix == 11 && ng.snap_once == 1);
     assert(ng.web == 0 && ng.game_menu == 0 && ng.report == 0);
+
+    assert(viu_config_set_kv(&cfg, "fsr3_generator", "0") == 0);
+    assert(cfg.fsr3_generator == VIU_GEN_MOTION);
+    viu_fsr3_fill_cfg(&ng, &cfg);
+    assert(ng.generator == 0); /* MOTION */
+
+    assert(viu_config_set_kv(&cfg, "generator", "1") == 0);
+    assert(cfg.fsr3_generator == VIU_GEN_FSR3);
+    assert(viu_config_set_kv(&cfg, "fsr3_generator", "9") == 0);
+    assert(cfg.fsr3_generator == VIU_GEN_FSR3);
+    assert(viu_config_set_kv(&cfg, "fsr3_generator", "0") == 0);
 
     assert(viu_config_set_kv(&cfg, "fsr3_anti_ghost", "2") == 0);
     assert(viu_config_set_kv(&cfg, "fsr3_mode", "1") == 0);
     assert(viu_config_set_kv(&cfg, "fsr3_sharpen", "68") == 0);
     assert(viu_config_set_kv(&cfg, "bad_key", "1") != 0);
     viu_fsr3_fill_cfg(&ng, &cfg);
-    assert(ng.generator == 1);
+    assert(ng.generator == 0);
     assert(ng.mode == 1 && ng.sharpen == 68);
     assert(ng.pan_fix == 75 && ng.hold_fix == 27 && ng.scope_cut == 25);
 
     assert(viu_config_to_json(&cfg, json, sizeof(json)) > 0);
     assert(strstr(json, "\"fsr3_enabled\":1") != NULL);
+    assert(strstr(json, "\"fsr3_generator\":0") != NULL);
     assert(strstr(json, "\"fsr3_anti_ghost\":2") != NULL);
 }
 

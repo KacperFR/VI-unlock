@@ -162,17 +162,19 @@ static void handle_conn(int cfd, struct viu_runtime_view *view) {
             "\"title_id\":\"%s\",\"game_ver\":\"%s\","
             "\"is_pro\":%d,\"model\":\"%s\",\"fw\":\"%s\",\"vrr\":%d,"
             "\"cpu_c\":%d,\"soc_c\":%d,"
-            "\"fsr3\":{\"state\":%u,\"mode\":%u,\"game_fps\":%u,\"gen_fps\":%u,"
+            "\"fsr3\":{\"state\":%u,\"generator\":%u,\"mode\":%u,\"game_fps\":%u,\"gen_fps\":%u,"
             "\"shown_fps\":%u,\"hdr\":%u,\"ui_masks\":%u,\"hz120\":%u,"
-            "\"upscaler_calls\":%u,\"fsr3_frames\":%u,\"fail\":%u,\"msg\":\"%s\"},"
+            "\"upscaler_calls\":%u,\"fsr3_frames\":%u,\"warp_frames\":%u,\"mix_frames\":%u,"
+            "\"fsr3_state\":%u,\"fail\":%u,\"msg\":\"%s\"},"
             "\"config\":%s}",
             VIU_VERSION, view->attached, view->xom_mode, view->pid,
             view->title_id, view->game_ver,
             view->sys->is_pro, view->sys->model, view->sys->fw_str, view->sys->vrr_on,
             view->sys->cpu_temp_c, view->sys->soc_temp_c,
-            view->fsr3.state, view->fsr3.mode, view->fsr3.game_fps, view->fsr3.gen_fps,
+            view->fsr3.state, view->fsr3.generator, view->fsr3.mode, view->fsr3.game_fps, view->fsr3.gen_fps,
             view->fsr3.shown_fps, view->fsr3.hdr_on, view->fsr3.ui_masks_on, view->fsr3.hz120_granted,
-            view->fsr3.upscaler_calls, view->fsr3.fsr3_frames, view->fsr3.fail_code,
+            view->fsr3.upscaler_calls, view->fsr3.fsr3_frames, view->fsr3.warp_frames, view->fsr3.mix_frames,
+            view->fsr3.fsr3_state, view->fsr3.fail_code,
             view->fsr3.status_msg[0] ? view->fsr3.status_msg : "",
             cfg_json);
         if (len > 0) {

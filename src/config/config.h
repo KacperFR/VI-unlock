@@ -1,13 +1,18 @@
-/* config.h -- Persistent FSR 3.1 configuration for VI-unlock (/data/vi-unlock/config.txt). */
+/* config.h -- Persistent Frame Generation configuration for VI-unlock (/data/vi-unlock/config.txt). */
 #ifndef VIU_CONFIG_H
 #define VIU_CONFIG_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#define VIU_VERSION      "0.0.1"
+#define VIU_VERSION      "0.0.2"
 #define VIU_CONFIG_PATH  "/data/vi-unlock/config.txt"
 #define VIU_DEFAULT_PORT 6170u
+
+enum viu_fg_generator {
+    VIU_GEN_MOTION = 0,
+    VIU_GEN_FSR3   = 1,
+};
 
 enum viu_fsr3_mode {
     VIU_MODE_30_TO_60  = 0,
@@ -17,7 +22,8 @@ enum viu_fsr3_mode {
 };
 
 struct viu_config {
-    uint32_t fsr3_enabled;    /* 0/1: FSR 3.1 Frame Generation */
+    uint32_t fsr3_enabled;    /* 0/1: Frame Generation (FSR 3.1 / MOTION) */
+    uint32_t fsr3_generator;  /* 0=MOTION, 1=FSR 3.1 (default) */
     uint32_t fsr3_mode;       /* 0=30->60, 1=40->120, 2=60->120, 3=Unlocked */
     uint32_t fsr3_anti_ghost; /* 0=Stock, 1=Clean (default), 2=Strong */
     uint32_t fsr3_ui_masks;   /* 0=OFF, 1=Exact 4K UI Masks (default), 2=Debug Magenta */

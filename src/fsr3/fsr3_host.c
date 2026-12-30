@@ -83,7 +83,7 @@ void viu_fsr3_fill_cfg(struct ng_cfg *out, const struct viu_config *cfg) {
     if (!cfg)
         return;
     out->enabled     = cfg->fsr3_enabled ? 1 : 0;
-    out->generator   = 1; /* VI-unlock v1.0: AMD FidelityFX FSR 3.1 ONLY */
+    out->generator   = (cfg->fsr3_generator <= VIU_GEN_FSR3) ? (int32_t)cfg->fsr3_generator : 1; /* 0 = MOTION, 1 = FSR 3.1 */
     out->mode        = (cfg->fsr3_mode <= 3u) ? (int32_t)cfg->fsr3_mode : 0;
     out->sharpen     = (cfg->fsr3_sharpen <= 100u) ? (int32_t)cfg->fsr3_sharpen : 40;
     out->color       = (cfg->fsr3_color <= 3u) ? (int32_t)cfg->fsr3_color : 0;
@@ -380,13 +380,14 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
     unsigned tries;
 
     viu_fsr3_reset();
-    g_eng.pid         = pid;
-    g_eng.start_us    = start_us;
-    g_eng.base        = base;
-    g_eng.shared_at   = shared_at;
-    g_eng.is_pro      = is_pro ? 1 : 0;
-    g_eng.active_mode = (cfg && cfg->fsr3_mode <= 3u) ? cfg->fsr3_mode : 0u;
-    g_eng.telem.mode  = g_eng.active_mode;
+    g_eng.pid             = pid;
+    g_eng.start_us        = start_us;
+    g_eng.base            = base;
+    g_eng.shared_at       = shared_at;
+    g_eng.is_pro          = is_pro ? 1 : 0;
+    g_eng.active_mode     = (cfg && cfg->fsr3_mode <= 3u) ? cfg->fsr3_mode : 0u;
+    g_eng.telem.mode      = g_eng.active_mode;
+    g_eng.telem.generator = (cfg && cfg->fsr3_generator <= VIU_GEN_FSR3) ? cfg->fsr3_generator : VIU_GEN_FSR3;
 
     /* Wait for rtld to populate sceVideoOutRegisterBuffers2 GOT slot before holding */
     for (tries = 0; tries < 200u; tries++) {
@@ -422,11 +423,17 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
             viu_proc_resume(pid);
             if (viu_mem_read(pid, shared_at, &sh, sizeof(sh)) == 0 &&
                 sh.magic == NG_SHARED_MAGIC && sh.state == NG_ST_RUNNING) {
+                const char *gen_name = (sh.cfg.generator == 0) ? "MOTION" : "FSR 3.1";
                 g_eng.state = VIU_FSR3_RUNNING;
                 g_eng.telem.state = VIU_FSR3_RUNNING;
+                g_eng.telem.generator = (sh.cfg.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
+                memcpy(&g_eng.cfg_sent, (const void *)&sh.cfg, sizeof(g_eng.cfg_sent));
+                if (cfg)
+                    viu_fsr3_mark_dirty(cfg);
                 g_eng.ui_on = 1;
-                set_msg("Re-attached to active FSR 3.1");
-                viu_log("OK", "fsr3: re-attached to running FSR 3.1 session");
+                snprintf(g_eng.telem.status_msg, sizeof(g_eng.telem.status_msg),
+                         "Re-attached to active %s", gen_name);
+                viu_log("OK", "fsr3: re-attached to running %s session", gen_name);
                 return 1;
             }
             if (ex.expanded) {
@@ -512,10 +519,15 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
     g_eng.state       = VIU_FSR3_WAIT_REG;
     g_eng.telem.state = VIU_FSR3_WAIT_REG;
     g_eng.state_t0_ms = viu_uptime_ms();
-    set_msg("FSR 3.1 armed; waiting for display");
-    viu_log("OK", "fsr3: launch armed (profile=%s shared=0x%llx cave=0x%llx pool_cut=%d hz_want=%u)",
-            t->version_name, (unsigned long long)shared_at, (unsigned long long)cave_va,
-            pool_cut_ok, l.hz_want);
+    {
+        const char *gen_name = (g_eng.telem.generator == VIU_GEN_MOTION) ? "MOTION" : "FSR 3.1";
+        char msg[96];
+        snprintf(msg, sizeof(msg), "%s armed; waiting for display", gen_name);
+        set_msg(msg);
+        viu_log("OK", "fsr3: launch armed (gen=%s profile=%s shared=0x%llx cave=0x%llx pool_cut=%d hz_want=%u)",
+                gen_name, t->version_name, (unsigned long long)shared_at, (unsigned long long)cave_va,
+                pool_cut_ok, l.hz_want);
+    }
     return 1;
 }
 
@@ -678,7 +690,7 @@ static int install_core_hooks(uint32_t pid, long long start_us, uint64_t base,
     g_eng.state       = VIU_FSR3_WAIT_LOAD;
     g_eng.telem.state = VIU_FSR3_WAIT_LOAD;
     g_eng.state_t0_ms = viu_uptime_ms();
-    set_msg("Loading FSR 3.1 GPU core");
+    set_msg((g_eng.telem.generator == VIU_GEN_MOTION) ? "Loading MOTION GPU core" : "Loading FSR 3.1 GPU core");
     viu_log("OK", "fsr3: hooked sceAgcDcbSetFlip GOT 0x%llx; waiting for core load",
             (unsigned long long)flip_slot);
     return 1;
@@ -777,13 +789,19 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
             wr_shared(pid, g_eng.shared_at + offsetof(struct ng_shared, go), &go_val, 4u);
             viu_proc_resume(pid);
 
-            g_eng.state       = VIU_FSR3_RUNNING;
-            g_eng.telem.state = VIU_FSR3_RUNNING;
-            g_eng.state_t0_ms = now;
-            set_msg("FSR 3.1 Active");
-            viu_log("OK", "fsr3: core executable at 0x%llx (%llu B, prot 0x3->0x7); FSR 3.1 live!",
-                    (unsigned long long)s.region, (unsigned long long)s.region_bytes);
-            viu_notify("VI-unlock v%s: FSR 3.1 Frame Gen Active!", VIU_VERSION);
+            g_eng.state           = VIU_FSR3_RUNNING;
+            g_eng.telem.state     = VIU_FSR3_RUNNING;
+            g_eng.telem.generator = (g_eng.cfg_sent.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
+            g_eng.state_t0_ms     = now;
+            {
+                const char *gen_name = (g_eng.cfg_sent.generator == 0) ? "MOTION" : "FSR 3.1";
+                char msg[96];
+                snprintf(msg, sizeof(msg), "%s Active", gen_name);
+                set_msg(msg);
+                viu_log("OK", "fsr3: core executable at 0x%llx (%llu B, prot 0x3->0x7); %s live!",
+                        (unsigned long long)s.region, (unsigned long long)s.region_bytes, gen_name);
+                viu_notify("VI-unlock v%s: %s Frame Gen Active!", VIU_VERSION, gen_name);
+            }
         }
         return;
     }
@@ -804,10 +822,19 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
         if (memcmp(&next, &g_eng.cfg_sent, sizeof(next)) != 0) {
             if (wr_shared(pid, g_eng.shared_at + offsetof(struct ng_shared, cfg),
                           &next, sizeof(next)) == 0) {
+                int gen_changed = (next.generator != g_eng.cfg_sent.generator);
                 g_eng.cfg_sent = next;
+                g_eng.telem.generator = (next.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
                 g_eng.cfg_dirty = 0;
-                viu_log("INFO", "fsr3: live config pushed (en=%d mode=%d ag=%u ui=%d al=%d sharp=%d col=%d ovl=%d)",
-                        next.enabled, next.mode, cfg->fsr3_anti_ghost,
+                if (gen_changed) {
+                    const char *gen_name = (next.generator == 0) ? "MOTION" : "FSR 3.1";
+                    char msg[96];
+                    snprintf(msg, sizeof(msg), "%s Active", gen_name);
+                    set_msg(msg);
+                    viu_log("OK", "fsr3: live generator switched -> %s", gen_name);
+                }
+                viu_log("INFO", "fsr3: live config pushed (en=%d gen=%d mode=%d ag=%u ui=%d al=%d sharp=%d col=%d ovl=%d)",
+                        next.enabled, next.generator, next.mode, cfg->fsr3_anti_ghost,
                         next.ui_masks, next.anti_lag, next.sharpen, next.color, next.fps_counter);
             }
         } else {
@@ -825,12 +852,16 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
         if (viu_mem_read(pid, g_eng.shared_at, &s, sizeof(s)) != 0)
             return;
 
+        g_eng.telem.generator   = (g_eng.cfg_sent.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
         g_eng.telem.mode        = (s.mode_live > 0u) ? (s.mode_live - 1u) : g_eng.active_mode;
         g_eng.telem.game_fps    = s.fps[0];
         g_eng.telem.gen_fps     = s.fps[1];
         g_eng.telem.shown_fps   = s.fps[2];
         g_eng.telem.hdr_on      = s.hdr_on;
         g_eng.telem.fsr3_frames = s.fsr3_generated;
+        g_eng.telem.warp_frames = s.warp_frames;
+        g_eng.telem.mix_frames  = s.mix_frames;
+        g_eng.telem.fsr3_state  = s.fsr3_state;
         g_eng.telem.fail_code   = s.fail;
 
         if (s.state == NG_ST_FAILED) {
@@ -847,8 +878,9 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
 
         if (now - g_eng.last_log_ms >= 5000ul) {
             g_eng.last_log_ms = now;
-            viu_log("INFO", "fsr3: live (%u -> %u FPS, +%u gen, fsr3_frames=%u, ui=%u, hdr=%u, upscaler=%u)",
-                    s.fps[0], s.fps[2], s.fps[1], s.fsr3_generated,
+            viu_log("INFO", "fsr3: live [%s] (%u -> %u FPS, +%u gen, fsr3=%u, warp=%u, mix=%u, ui=%u, hdr=%u, upscaler=%u)",
+                    (g_eng.cfg_sent.generator == 0) ? "MOTION" : "FSR3",
+                    s.fps[0], s.fps[2], s.fps[1], s.fsr3_generated, s.warp_frames, s.mix_frames,
                     g_eng.telem.ui_masks_on, s.hdr_on, g_eng.telem.upscaler_calls);
         }
 
@@ -882,8 +914,10 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
 
         if (s.fps[2] > 0u) {
             char msg[96];
-            snprintf(msg, sizeof(msg), "FSR 3.1: %u -> %u FPS%s",
-                     s.fps[0], s.fps[2], s.hdr_on ? " (HDR)" : "");
+            const char *gen_name = !g_eng.cfg_sent.enabled ? "FG Off"
+                                 : (g_eng.cfg_sent.generator == 0) ? "MOTION" : "FSR 3.1";
+            snprintf(msg, sizeof(msg), "%s: %u -> %u FPS%s",
+                     gen_name, s.fps[0], s.fps[2], s.hdr_on ? " (HDR)" : "");
             set_msg(msg);
         }
     }

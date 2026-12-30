@@ -110,12 +110,12 @@ footer{margin-top:16px;font-size:12px;color:var(--muted);display:flex;justify-co
   <div class="meta" id="sysMeta"><span>Connecting...</span></div>
 
   <div class="err" id="errBox">
-    <b>FSR 3.1 error:</b> <span id="errTxt"></span> &mdash; try restarting GTA VI once. If it keeps happening, open an issue on GitHub with your log.
+    <b>Frame Gen error:</b> <span id="errTxt"></span> &mdash; try restarting GTA VI once. If it keeps happening, open an issue on GitHub with your log.
     <a href="/api/log?download=1">Download log</a>
   </div>
 
   <section>
-    <div class="sec-h"><span>FSR 3.1 Frame Generation</span><span id="fsrMsg">Idle</span></div>
+    <div class="sec-h"><span>Frame Generation</span><span id="fsrMsg">Idle</span></div>
     <div id="mainRows"></div>
   </section>
 
@@ -157,7 +157,7 @@ footer{margin-top:16px;font-size:12px;color:var(--muted);display:flex;justify-co
 
   <footer>
     <span>VI-unlock by KacperFR (GPL-3.0)</span>
-    <span>FSR 3.1 core credit: ps5-fgng</span>
+    <span>Frame Gen core credit: ps5-fgng</span>
   </footer>
 </div>
 
@@ -208,7 +208,10 @@ function mkRange(k,min,max,step,unit,l){
 
 function draw(){
   const m=document.getElementById('mainRows');m.innerHTML='';
-  addRow(m,'Enable FSR 3.1','Turn on before launching GTA VI; toggle live in-game',mkSwitch('fsr3_enabled','FSR 3.1'));
+  addRow(m,'Enable Frame Gen','Turn on before launching GTA VI; toggle live in-game',mkSwitch('fsr3_enabled','Frame Gen'));
+  addRow(m,'Generator','FSR 3.1 uses least GPU time; MOTION uses native motion vectors (live)',mkBtns('fsr3_generator',[
+    [0,'MOTION'],[1,'FSR 3.1']
+  ],'Generator'));
   addRow(m,'Frame rate mode','30\u219260 for 60Hz/Base PS5, 40/60\u2192120 for 120Hz',mkBtns('fsr3_mode',[
     [0,'30\u219260',{fsr3_enabled:1,fsr3_anti_lag:0,fps:30}],
     [1,'40\u2192120',{fsr3_enabled:1,fsr3_anti_lag:1,fps:40}],
@@ -244,7 +247,8 @@ function fmtBench(){
   const avgN=(n.reduce((a,b)=>a+b,0)/n.length).toFixed(1);
   const sr=[...o].sort((a,b)=>a-b);
   const l1=sr[Math.max(0,Math.floor(sr.length*0.01))];
-  return 'VI-unlock v'+(st.version||'')+' ('+s+'s) | '+(st.is_pro?'PS5 Pro':'PS5')+' FW '+(st.fw||'?')+' | GTA VI '+(st.game_ver||'?')+
+  const gen=(cfg.fsr3_generator===0?'MOTION':'FSR 3.1');
+  return 'VI-unlock v'+(st.version||'')+' ['+gen+'] ('+s+'s) | '+(st.is_pro?'PS5 Pro':'PS5')+' FW '+(st.fw||'?')+' | GTA VI '+(st.game_ver||'?')+
     '\nOutput FPS: avg '+avgO+' | 1% low '+l1+' | min '+sr[0]+' | max '+sr[sr.length-1]+
     '\nNative FPS: avg '+avgN+' | Peak temp: CPU '+pkC+'\u00b0C / SoC '+pkS+'\u00b0C';
 }

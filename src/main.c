@@ -178,13 +178,14 @@ static void attach_session(const struct viu_proc_info *pi) {
         armed = viu_fsr3_arm(pi->pid, pi->start_us, pi->eboot_base, t, &g_cfg, g_sys.is_pro, pool_ok);
 
     if (armed) {
-        viu_notify("VI-unlock v%s attached to %s (%s)\nAMD FSR 3.1: Armed",
-                   VIU_VERSION, pi->title_id, t->version_name);
+        const char *gen_name = (g_cfg.fsr3_generator == VIU_GEN_MOTION) ? "MOTION" : "AMD FSR 3.1";
+        viu_notify("VI-unlock v%s attached to %s (%s)\n%s: Armed",
+                   VIU_VERSION, pi->title_id, t->version_name, gen_name);
     } else if (g_cfg.fsr3_enabled) {
-        viu_notify("VI-unlock v%s: FSR 3.1 failed to arm.\nPlease restart GTA VI once — if it keeps happening, open a GitHub issue with /data/vi-unlock/vi-unlock.log",
+        viu_notify("VI-unlock v%s: Frame Gen failed to arm.\nPlease restart GTA VI once — if it keeps happening, open a GitHub issue with /data/vi-unlock/vi-unlock.log",
                    VIU_VERSION);
     } else {
-        viu_notify("VI-unlock v%s attached to %s (%s)\nAMD FSR 3.1: OFF",
+        viu_notify("VI-unlock v%s attached to %s (%s)\nFrame Gen: OFF",
                    VIU_VERSION, pi->title_id, t->version_name);
     }
     viu_log_flush();
@@ -217,7 +218,7 @@ int main(void) {
     viu_log("OK", "VI-unlock v%s started (%s FW %s, web http://%s:%u)",
             VIU_VERSION, g_sys.model, g_sys.fw_str, ip, g_cfg.web_port);
     viu_tile_register((uint16_t)g_cfg.web_port);
-    viu_notify("VI-unlock v%s (FSR 3.1)\nMedia tab: VI-unlock | http://%s:%u",
+    viu_notify("VI-unlock v%s (FSR 3.1 / MOTION)\nMedia tab: VI-unlock | http://%s:%u",
                VIU_VERSION, ip, g_cfg.web_port);
     viu_log_flush();
 
