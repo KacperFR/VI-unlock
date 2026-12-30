@@ -48,6 +48,21 @@ struct viu_game_target {
     uint32_t gfx_invoke_mem_rva;
     uint32_t gfx_release_rva;
 
+    /* Native GTA VI Pause -> Settings tab hooks & metadata RVAs (0 = unsupported) */
+    uint32_t gt_text_site_rva;
+    uint32_t gt_tab_site_rva;
+    uint32_t gt_rows_site_rva;
+    uint32_t gt_tab_alloc_rva;
+    uint32_t gt_tab_make_rva;
+    uint32_t gt_tab_class_rva;
+    uint32_t gt_tab_add_rva;
+    uint32_t gt_all_rows_rva;
+    uint32_t gt_add_row_rva;
+    uint32_t gt_attr_slot2_rva;
+    uint32_t gt_tab_def_ptr_rva;
+    uint32_t gt_member_vt_rva;
+    uint32_t gt_field_rvas[17];
+
     /* Trailing RW slack page strictly past __bss_end (never zeroed by crt0) */
     uint32_t shared_page_rva;
     uint32_t image_end_rva;

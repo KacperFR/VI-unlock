@@ -512,6 +512,68 @@ int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va
     return viu_vma_find_exec_cave_ex(pid, need_bytes, NULL, 0u, out_cave_va);
 }
 
+int viu_vma_find_eboot_cave(uint32_t pid, uint64_t base, size_t need_bytes, uint64_t *out_cave_va) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)pid };
+    size_t sz = 0;
+    uint8_t *buf, *ptr;
+    int found = 0;
+
+    if (!out_cave_va || !base || need_bytes == 0u || need_bytes > 0x3800u)
+        return 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0u)
+        return 0;
+    sz += sz / 4u + 4096u;
+    buf = (uint8_t *)malloc(sz);
+    if (!buf || sysctl(mib, 4, buf, &sz, NULL, 0) != 0) {
+        free(buf);
+        return 0;
+    }
+    for (ptr = buf; !found && ptr + offsetof(struct kinfo_vmentry, kve_path) <= buf + sz;) {
+        struct kinfo_vmentry *kv = (struct kinfo_vmentry *)ptr;
+        if (kv->kve_structsize <= 0 || ptr + (size_t)kv->kve_structsize > buf + sz)
+            break;
+        if ((kv->kve_protection & KVME_PROT_EXEC) &&
+            kv->kve_start >= base && kv->kve_start < base + 0x20000000ull &&
+            (kv->kve_end - kv->kve_start) >= 0x10000ull) {
+            uint64_t upper = kv->kve_end;
+            uint64_t scan_va = kv->kve_end - 0x4000u;
+            size_t u;
+            for (u = 0; u < g_resv_count; u++) {
+                if (g_resv_caves[u].pid == pid &&
+                    g_resv_caves[u].end > scan_va && g_resv_caves[u].start < upper)
+                    upper = g_resv_caves[u].start;
+            }
+            if (upper > scan_va + need_bytes + 64u) {
+                uint8_t tail[0x4000];
+                size_t read_sz = (size_t)(upper - scan_va);
+                if (read_sz > sizeof(tail)) read_sz = sizeof(tail);
+                if (viu_mem_read(pid, scan_va, tail, read_sz) == 0) {
+                    size_t k = 0;
+                    size_t free_tail = count_tail_free(tail, read_sz, &k);
+                    if (free_tail >= need_bytes + 64u) {
+                        uint64_t cave = (upper - need_bytes) & ~0xffull;
+                        if (cave >= scan_va + k + 32u) {
+                            *out_cave_va = cave;
+                            if (g_resv_count < (sizeof(g_resv_caves) / sizeof(g_resv_caves[0]))) {
+                                g_resv_caves[g_resv_count].pid   = pid;
+                                g_resv_caves[g_resv_count].start = cave;
+                                g_resv_caves[g_resv_count].end   = upper;
+                                g_resv_count++;
+                            }
+                            viu_log("OK", "proc: selected eboot cave @ 0x%llx (%zu B, tail=%zu B)",
+                                    (unsigned long long)cave, need_bytes, free_tail);
+                            found = 1;
+                        }
+                    }
+                }
+            }
+        }
+        ptr += (size_t)kv->kve_structsize;
+    }
+    free(buf);
+    return found;
+}
+
 void viu_vma_dump_exec(uint32_t pid) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)pid };
     size_t sz = 0;
@@ -601,6 +663,9 @@ void viu_vma_reset_caves(void) {}
 int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va) { (void)pid; (void)need_bytes; (void)out_cave_va; return 0; }
 int viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes, const struct viu_cave_span *used, size_t used_count, uint64_t *out_cave_va) {
     (void)pid; (void)need_bytes; (void)used; (void)used_count; (void)out_cave_va; return 0;
+}
+int viu_vma_find_eboot_cave(uint32_t pid, uint64_t base, size_t need_bytes, uint64_t *out_cave_va) {
+    (void)pid; (void)base; (void)need_bytes; (void)out_cave_va; return 0;
 }
 void viu_vma_dump_exec(uint32_t pid) { (void)pid; }
 uint64_t viu_sym_resolve_held(uint32_t pid, long long start_us, const char *const *libs, const char *name, const char *nid) { (void)pid; (void)start_us; (void)libs; (void)name; (void)nid; return 0; }

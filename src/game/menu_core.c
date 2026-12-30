@@ -671,3 +671,246 @@ void viu_menu_render_hook(void *holder) {
     gfx_set(&g_ui.panel, "visible", gv_bool(1));
     __atomic_store_n(&g_render_gate, 0u, __ATOMIC_RELEASE);
 }
+
+/* ============================================================================
+ * Native GTA VI Pause -> Settings -> VI-UNLOCK tab (01.003.001 & 01.002.001)
+ * ============================================================================ */
+
+#define VIU_GTAB_PAGE      0x56495550u /* "VIUP" */
+#define VIU_GTAB_NAME      0x56495554u /* "VIUT" */
+#define VIU_GTAB_TITLE_KEY 0x56495501u
+#define VIU_GTAB_SEC_BASE  0x56495510u
+#define VIU_GTAB_ROW_BASE  0x56495520u /* 2*i = title, 2*i+1 = desc */
+#define VIU_GTAB_MAX_LBLS  (1u + 3u + 2u * VIU_GTAB_ROWS)
+
+struct gtab_text_obj {
+    uint64_t vtable;
+    const char *text;
+};
+
+struct gtab_label {
+    uint32_t key;
+    uint32_t pad;
+    struct gtab_text_obj *obj;
+};
+
+struct gtab_row_spec {
+    uint32_t sec_idx;
+    uint32_t max_val;
+    uint32_t min_val;
+    uint32_t step;
+    uint32_t def_val;
+    const char *title;
+    const char *desc;
+};
+
+static const struct gtab_row_spec k_gtab_rows[VIU_GTAB_ROWS] = {
+    { 0u, 1u,   0u, 0u, 1u, "Frame Generation",    "Enable VI-unlock frame generation (FSR 3.1 or MOTION)." },
+    { 0u, 1u,   0u, 0u, 1u, "Use AMD FSR 3.1",     "On = AMD FSR 3.1 (least GPU time). Off = MOTION (native motion-vector warp)." },
+    { 0u, 3u,   0u, 1u, 0u, "Frame Rate Mode",     "0 = 30->60 (60Hz), 1 = 40->120 (120Hz), 2 = 60->120 (Pro 120Hz), 3 = Unlocked." },
+    { 0u, 4u,   0u, 1u, 0u, "Internal Resolution", "0 = Auto (1080p Base / Stock Pro), 1 = 1080p, 2 = 1188p, 3 = 1260p, 4 = 1440p. Restart GTA VI to apply." },
+    { 1u, 2u,   0u, 1u, 1u, "Anti-Ghosting",       "0 = Stock, 1 = Clean (removes character outline halos), 2 = Strong." },
+    { 1u, 2u,   0u, 1u, 1u, "Exact 4K UI Masks",   "0 = Off, 1 = Exact 4K UI Masks (keeps minimap and HUD sharp), 2 = Debug Magenta." },
+    { 1u, 3u,   0u, 1u, 0u, "Top-Right FPS HUD",   "0 = Off, 1 = FPS counter, 2 = Stats, 3 = Frame graph." },
+    { 1u, 100u, 0u, 10u,0u, "HUD Backdrop %",      "Opacity % of top-right HUD box (0 = clean floating text)." },
+    { 1u, 100u, 0u, 4u, 40u,"Sharpening %",        "Post-pass sharpening strength %." },
+    { 1u, 3u,   0u, 1u, 0u, "Color Boost",         "0 = Off, 1 = Subtle, 2 = Vivid, 3 = Cinema." },
+    { 2u, 1u,   0u, 0u, 0u, "Anti-Lag Pacer",      "Pre-input controller pacer for lower latency (best on 120Hz)." },
+    { 2u, 2u,   0u, 1u, 1u, "VRR Pacing",          "0 = Off, 1 = Auto VRR, 2 = Force VRR." },
+    { 2u, 4u,   1u, 1u, 2u, "Flip Queue Depth",    "1 = lowest lag, 2 = default, 3-4 = smoother pacing." },
+    { 2u, 2u,   0u, 1u, 0u, "Scene Cuts & Menus",  "0 = REAL (cleanest cuts and pause), 1 = BLEND, 2 = MIXED." },
+    { 2u, 1u,   0u, 0u, 0u, "Motion Blur",         "In-game motion blur (active when Frame Generation is Off)." },
+    { 2u, 2u,   0u, 1u, 0u, "HDR Output",          "0 = Auto, 1 = Force 10-bit, 2 = Force 8-bit." },
+    { 2u, 1u,   0u, 0u, 1u, "Thermal Warning",     "Show PS5 notification if CPU reaches 82 C." },
+};
+
+static const uint32_t k_gt_field_offs[17] = {
+    0x00u, 0x08u, 0x10u, 0x14u, 0x18u, 0x20u, 0x24u, 0x28u, 0x2cu,
+    0x30u, 0x34u, 0x38u, 0x3cu, 0x40u, 0x44u, 0x48u, 0x4cu
+};
+
+static struct {
+    uint32_t inited;
+    uint32_t lock;
+    uint64_t text_vt[8];
+    uint64_t attr_vt[3];
+    uint8_t  tabdef[48];
+    uint8_t  ctx[192];
+    struct gtab_text_obj text_objs[VIU_GTAB_MAX_LBLS];
+    struct gtab_label    labels[VIU_GTAB_MAX_LBLS];
+    uint32_t label_count;
+    uint32_t rowrecs[VIU_GTAB_ROWS][20];
+    uint8_t  blocks[VIU_GTAB_ROWS][104];
+} g_gtab;
+
+static uint64_t viu_gtab_ret0(void) {
+    return 0ull;
+}
+
+static const char *viu_gtab_text_get(void *obj) {
+    return ((const struct gtab_text_obj *)obj)->text;
+}
+
+static void *viu_gtab_attr_get(void *attr_obj, uint32_t field_id) {
+    uint8_t *rec = *(uint8_t *const *)((const uint8_t *)attr_obj + 8u);
+    uint32_t i;
+    for (i = 0u; i < 17u; i++) {
+        uint64_t fptr = viu_menu_hdr.gt_fields[i];
+        if (fptr && *(const volatile uint32_t *)(uintptr_t)fptr == field_id)
+            return rec + k_gt_field_offs[i];
+    }
+    return NULL;
+}
+
+static uint32_t viu_gtab_attr_has(void *attr_obj, uint32_t field_id) {
+    return viu_gtab_attr_get(attr_obj, field_id) != NULL ? 1u : 0u;
+}
+
+static void gtab_add_label(uint32_t key, const char *str) {
+    uint32_t idx = g_gtab.label_count;
+    if (idx >= VIU_GTAB_MAX_LBLS)
+        return;
+    g_gtab.text_objs[idx].vtable = (uint64_t)(uintptr_t)g_gtab.text_vt;
+    g_gtab.text_objs[idx].text   = str;
+    g_gtab.labels[idx].key = key;
+    g_gtab.labels[idx].obj = &g_gtab.text_objs[idx];
+    g_gtab.label_count = idx + 1u;
+}
+
+static void gtab_ensure_init(void) {
+    static const char *const k_sec_names[3] = {
+        "Frame Generation",
+        "Image and HUD",
+        "Pacing and System",
+    };
+    static const uint32_t k_sec_prio[3] = { 30u, 20u, 10u };
+    uint32_t i;
+
+    if (__atomic_load_n(&g_gtab.inited, __ATOMIC_ACQUIRE) != 0u)
+        return;
+    while (__atomic_exchange_n(&g_gtab.lock, 1u, __ATOMIC_ACQUIRE) != 0u) {}
+    if (g_gtab.inited == 0u) {
+        for (i = 0u; i < 8u; i++)
+            g_gtab.text_vt[i] = (uint64_t)(uintptr_t)viu_gtab_ret0;
+        g_gtab.text_vt[2] = (uint64_t)(uintptr_t)viu_gtab_text_get;
+
+        g_gtab.attr_vt[0] = (uint64_t)(uintptr_t)viu_gtab_attr_has;
+        g_gtab.attr_vt[1] = (uint64_t)(uintptr_t)viu_gtab_attr_get;
+        g_gtab.attr_vt[2] = viu_menu_hdr.gt_attr_slot2;
+
+        mzero(g_gtab.tabdef, sizeof(g_gtab.tabdef));
+        *(uint64_t *)(g_gtab.tabdef + 0x00u) = viu_menu_hdr.gt_tab_def_ptr;
+        *(uint32_t *)(g_gtab.tabdef + 0x18u) = VIU_GTAB_PAGE;
+        *(uint32_t *)(g_gtab.tabdef + 0x1cu) = VIU_GTAB_NAME;
+        *(uint32_t *)(g_gtab.tabdef + 0x20u) = VIU_GTAB_TITLE_KEY;
+        *(uint32_t *)(g_gtab.tabdef + 0x24u) = 0xe4df46d5u;
+
+        mzero(g_gtab.ctx, sizeof(g_gtab.ctx));
+        *(uint64_t *)(g_gtab.ctx + 0x00u) = (uint64_t)(uintptr_t)(g_gtab.ctx + 0x20u);
+        *(uint64_t *)(g_gtab.ctx + 0x08u) = (uint64_t)(uintptr_t)(g_gtab.ctx + 0x20u);
+
+        g_gtab.label_count = 0u;
+        gtab_add_label(VIU_GTAB_TITLE_KEY, "VI-UNLOCK");
+        for (i = 0u; i < 3u; i++)
+            gtab_add_label(VIU_GTAB_SEC_BASE + i, k_sec_names[i]);
+
+        for (i = 0u; i < VIU_GTAB_ROWS; i++) {
+            const struct gtab_row_spec *r = &k_gtab_rows[i];
+            uint32_t tkey = VIU_GTAB_ROW_BASE + i * 2u;
+            uint32_t dkey = tkey + 1u;
+            uint32_t *rec = g_gtab.rowrecs[i];
+            uint8_t *blk = g_gtab.blocks[i];
+
+            gtab_add_label(tkey, r->title);
+            gtab_add_label(dkey, r->desc);
+
+            mzero(rec, sizeof(g_gtab.rowrecs[i]));
+            rec[0]  = VIU_GTAB_PAGE;
+            rec[1]  = VIU_GTAB_PAGE;
+            rec[2]  = VIU_GTAB_SEC_BASE + r->sec_idx;
+            rec[3]  = k_sec_prio[r->sec_idx];
+            rec[4]  = tkey;
+            rec[5]  = dkey;
+            rec[6]  = (r->max_val > 1u) ? 1u : 0u; /* 0 = Toggle, 1 = Slider */
+            rec[9]  = 0x3e8u - i;
+            rec[10] = r->min_val;
+            rec[11] = r->max_val;
+            rec[12] = (r->max_val > 1u) ? r->step : 0u;
+
+            mzero(blk, sizeof(g_gtab.blocks[i]));
+            *(uint64_t *)(blk + 0x00u) = (uint64_t)(uintptr_t)(blk + 0x18u);
+            *(uint64_t *)(blk + 0x10u) = (uint64_t)(uintptr_t)&viu_menu_hdr.gtab_values[i];
+            *(uint64_t *)(blk + 0x18u) = viu_menu_hdr.gt_member_vt;
+            *(uint64_t *)(blk + 0x20u) = (uint64_t)(uintptr_t)(blk + 0x28u);
+            *(uint64_t *)(blk + 0x28u) = (uint64_t)(uintptr_t)(blk + 0x58u);
+            *(uint32_t *)(blk + 0x40u) = 0x56495600u + i;
+            blk[0x44u] = (r->max_val > 1u) ? 6u : 0u; /* 0 = bool, 6 = u32 */
+            *(uint16_t *)(blk + 0x46u) = 1u;
+            *(uint16_t *)(blk + 0x48u) = 0xffffu;
+            *(double *)(blk + 0x4cu)   = (double)r->def_val;
+            *(uint64_t *)(blk + 0x58u) = (uint64_t)(uintptr_t)g_gtab.attr_vt;
+            *(uint64_t *)(blk + 0x60u) = (uint64_t)(uintptr_t)rec;
+        }
+        __atomic_store_n(&g_gtab.inited, 1u, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&g_gtab.lock, 0u, __ATOMIC_RELEASE);
+}
+
+void *viu_gtab_text_lookup(uint32_t key) {
+    uint32_t i;
+    if (!viu_menu_hdr.gtab_active)
+        return NULL;
+    if ((key & 0xffffff00u) != 0x56495500u)
+        return NULL;
+    gtab_ensure_init();
+    for (i = 0u; i < g_gtab.label_count; i++) {
+        if (g_gtab.labels[i].key == key)
+            return g_gtab.labels[i].obj;
+    }
+    return NULL;
+}
+
+void viu_gtab_tab_list(void *tab_list, const uint32_t *open_idx_ptr) {
+    typedef void *(*fn_alloc_t)(uint32_t size);
+    typedef void  (*fn_make_t)(void *tab);
+    typedef void  (*fn_add_t)(void *list, void *tab);
+    fn_alloc_t alloc_fn;
+    fn_make_t  make_fn;
+    fn_add_t   add_fn;
+    uint8_t *tab;
+    uint32_t i, open_idx, cur_cnt;
+
+    if (!viu_menu_hdr.gtab_active || !tab_list)
+        return;
+    gtab_ensure_init();
+    alloc_fn = (fn_alloc_t)(uintptr_t)viu_menu_hdr.gt_tab_alloc;
+    make_fn  = (fn_make_t)(uintptr_t)viu_menu_hdr.gt_tab_make;
+    add_fn   = (fn_add_t)(uintptr_t)viu_menu_hdr.gt_tab_add;
+    tab = (uint8_t *)alloc_fn(0x40u);
+    if (!tab)
+        return;
+    *(uint64_t *)(tab + 0x08u) = 0ull;
+    make_fn(tab);
+    *(uint64_t *)(tab + 0x00u) = viu_menu_hdr.gt_tab_class;
+    for (i = 0u; i < 48u; i++)
+        tab[0x10u + i] = g_gtab.tabdef[i];
+    open_idx = open_idx_ptr ? *open_idx_ptr : 0xffffffffu;
+    cur_cnt  = *(const volatile uint32_t *)((const uint8_t *)tab_list + 0x1cu);
+    tab[0x38u] = (open_idx == cur_cnt) ? 1u : 0u;
+    add_fn(tab_list, tab);
+}
+
+void viu_gtab_tab_rows(void *r12) {
+    typedef void (*fn_add_row_t)(void *ctx, void *block);
+    fn_add_row_t add_row;
+    uint32_t i;
+
+    if (!viu_menu_hdr.gtab_active || !r12)
+        return;
+    gtab_ensure_init();
+    add_row = (fn_add_row_t)(uintptr_t)viu_menu_hdr.gt_add_row;
+    *(uint32_t *)(g_gtab.ctx + 0x10u) = *(const volatile uint32_t *)((const uint8_t *)r12 + 0x22cu);
+    *(uint64_t *)(g_gtab.ctx + 0x18u) = (uint64_t)(uintptr_t)r12;
+    for (i = 0u; i < VIU_GTAB_ROWS; i++)
+        add_row(g_gtab.ctx, g_gtab.blocks[i]);
+}

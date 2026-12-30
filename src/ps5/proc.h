@@ -55,6 +55,7 @@ int  viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_v
 int  viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes,
                                const struct viu_cave_span *used, size_t used_count,
                                uint64_t *out_cave_va);
+int  viu_vma_find_eboot_cave(uint32_t pid, uint64_t base, size_t need_bytes, uint64_t *out_cave_va);
 void viu_vma_dump_exec(uint32_t pid);
 
 /* Resolve a symbol inside a HELD process (caller MUST hold via viu_proc_hold). */

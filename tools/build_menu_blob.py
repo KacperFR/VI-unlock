@@ -85,6 +85,9 @@ def main() -> int:
         for req in (
             "viu_menu_pad_trampoline",
             "viu_menu_render_trampoline",
+            "viu_gtab_text_lookup",
+            "viu_gtab_tab_list",
+            "viu_gtab_tab_rows",
             "viu_menu_hdr",
             "viu_code_end",
             "viu_relr_start",
@@ -110,9 +113,12 @@ def main() -> int:
             f.write(f"#define VIU_MENU_TOTAL_BYTES {total_bytes}u\n")
             f.write(f"#define VIU_MENU_RELR_OFF    {relr_off}u\n")
             f.write(f"#define VIU_MENU_RELR_CNT    {relr_cnt}u\n")
-            f.write(f"#define VIU_MENU_OFF_PAD     {syms['viu_menu_pad_trampoline']}u\n")
-            f.write(f"#define VIU_MENU_OFF_RENDER  {syms['viu_menu_render_trampoline']}u\n")
-            f.write(f"#define VIU_MENU_OFF_HDR     {syms['viu_menu_hdr']}u\n\n")
+            f.write(f"#define VIU_MENU_OFF_PAD       {syms['viu_menu_pad_trampoline']}u\n")
+            f.write(f"#define VIU_MENU_OFF_RENDER    {syms['viu_menu_render_trampoline']}u\n")
+            f.write(f"#define VIU_MENU_OFF_GT_TEXT   {syms['viu_gtab_text_lookup']}u\n")
+            f.write(f"#define VIU_MENU_OFF_GT_TABS   {syms['viu_gtab_tab_list']}u\n")
+            f.write(f"#define VIU_MENU_OFF_GT_ROWS   {syms['viu_gtab_tab_rows']}u\n")
+            f.write(f"#define VIU_MENU_OFF_HDR       {syms['viu_menu_hdr']}u\n\n")
             f.write("static const uint8_t VIU_MENU_IMG[] = {\n")
             for i in range(0, len(img), 16):
                 chunk = img[i : i + 16]

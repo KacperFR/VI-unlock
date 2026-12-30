@@ -8,14 +8,17 @@
 #define VIU_MENU_BOOT_MAGIC  0x31544f4f42554956ull /* "VIUBOOT1" */
 #define VIU_MENU_BOOT_OFFSET 0xf40u                /* inside NG_SPARE_PATCH_LO..NG_SPARE_PATCH_HI */
 
+#define VIU_GTAB_ROWS        17u
+
 struct viu_menu_boot {
-    uint64_t magic;        /* VIU_MENU_BOOT_MAGIC */
-    uint64_t orig_acquire; /* original *acquire_slot */
-    uint64_t fn_mmap;      /* libkernel mmap */
-    uint64_t map_bytes;    /* VIU_MENU_TOTAL_BYTES */
+    uint64_t magic;              /* VIU_MENU_BOOT_MAGIC */
+    uint64_t orig_acquire;       /* original *acquire_slot */
+    uint64_t fn_mmap;            /* libkernel mmap */
+    uint64_t map_bytes;          /* VIU_MENU_TOTAL_BYTES */
     volatile uint64_t mapped_va; /* written once by boot stub */
     volatile uint32_t lock;      /* atomic 0->1 gate inside boot stub */
-    uint32_t pad;
+    uint32_t gtab_installed;     /* 1 once Pause->Settings tab hooks are in */
+    uint64_t gt_cave_va;         /* eboot cave used for Settings tab trampolines */
 };
 
 struct viu_menu_cfg {
@@ -49,6 +52,20 @@ struct viu_menu_hdr {
     uint64_t gfx_get_mem;
     uint64_t gfx_invoke_mem;
     uint64_t gfx_release;
+
+    /* Native Pause -> Settings -> VI-UNLOCK tab runtime addresses */
+    uint32_t gtab_active;
+    uint32_t gtab_host_seq;
+    uint64_t gt_tab_alloc;
+    uint64_t gt_tab_make;
+    uint64_t gt_tab_class;
+    uint64_t gt_tab_add;
+    uint64_t gt_add_row;
+    uint64_t gt_attr_slot2;
+    uint64_t gt_tab_def_ptr;
+    uint64_t gt_member_vt;
+    uint64_t gt_fields[17];
+    volatile uint32_t gtab_values[VIU_GTAB_ROWS];
 
     volatile uint32_t host_seq;
     uint32_t pad0;

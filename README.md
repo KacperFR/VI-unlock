@@ -15,7 +15,7 @@ Supports **GTA VI `01.003.001`** and **`01.000–01.002`** across all three titl
 - **Auto 1080p scaling on Base PS5** — Base PS5 at stock `2560×1440` + FSR 3.1 compute dips to ~25→50 FPS (`39 ms`). `Auto` sets internal render to `1920×1080` on Base PS5 so it stays locked at `30→60 FPS`. Selectable in the Web UI (`Auto`, `1080p`, `1188p`, `1260p`, `1440p`).
 - **Anti-Ghosting & Exact 4K UI Masks** — `Clean` anti-ghosting and native UI masking are enabled by default so character outlines and the minimap stay sharp.
 - **Optional top-right HUD** — off by default. Clean anti-aliased sans-serif font, floating text (`30 + 30 → 60`) with adjustable backdrop opacity.
-- **In-game GTA VI menu (`L1 + R1 + D-Pad Down`)** — change every VI-unlock setting live right inside GTA VI (two-way synced with the Web UI and `config.txt`).
+- **In-game GTA VI Settings tab + live overlay** — adds a native **VI-UNLOCK** tab inside GTA VI **Pause → Settings** (plus a live `L1 + R1 + D-Pad Down` overlay), synced two-way with the Web UI and `config.txt`.
 - **Web UI + PS5 Media tab shortcut** — runs on `http://<PS5-IP>:6170` and registers a **VI-unlock** shortcut tile (`VIUL00001`) under the PS5 **Media** tab.
 - **Benchmarking, Thermal Guard & logs** — record Avg FPS / 1% Low / peak temps in the browser, get a PS5 warning if CPU hits `82°C`, and download current or previous logs straight from the UI.
 

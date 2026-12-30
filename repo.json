@@ -5,10 +5,10 @@
     {
       "name": "VI-unlock",
       "description": "Standalone GTA VI AMD FSR 3.1 Frame Generation (01.003.001 & 01.000-01.002, FW 14.xx)",
-      "version": "v0.0.4",
-      "filename": "VI-unlock_v0.0.4.elf",
-      "url": "https://github.com/KacperFR/VI-unlock/releases/download/v0.0.4/VI-unlock_v0.0.4.elf",
-      "checksum": "fc0cf65e01e7541048e0325fcdc35f81e0273b3ae16d6ee83d25256c0fae47ce",
+      "version": "v0.0.5",
+      "filename": "VI-unlock_v0.0.5.elf",
+      "url": "https://github.com/KacperFR/VI-unlock/releases/download/v0.0.5/VI-unlock_v0.0.5.elf",
+      "checksum": "a5eff5545b0d03398a68cb12956d4967f20c2c4f215cd25debaf903f16a2ba74",
       "author": "KacperFR",
       "last_update": "2026-12-30"
     }

@@ -27,6 +27,9 @@ static struct {
     uint64_t  mapped_va;
     uint64_t  hdr_va;
     uint64_t  orig_acquire;
+    uint64_t  gt_cave_va;
+    int       gtab_installed;
+    uint32_t  gtab_shadow[VIU_GTAB_ROWS];
     uint32_t  last_menu_seq;
     uint32_t  last_reset_seq;
     int       cfg_dirty;
@@ -91,6 +94,69 @@ static void menu_to_cfg(struct viu_config *dst, const struct viu_menu_cfg *src) 
     dst->thermal_guard   = src->thermal_guard;
     dst->fps             = src->fps;
     viu_config_clamp(dst);
+}
+
+static void cfg_to_gtab(volatile uint32_t dst[VIU_GTAB_ROWS], const struct viu_config *c) {
+    dst[0]  = c->fsr3_enabled ? 1u : 0u;
+    dst[1]  = c->fsr3_generator ? 1u : 0u;
+    dst[2]  = c->fsr3_mode;
+    dst[3]  = c->render_res;
+    dst[4]  = c->fsr3_anti_ghost;
+    dst[5]  = c->fsr3_ui_masks;
+    dst[6]  = c->fsr3_overlay;
+    dst[7]  = c->fsr3_hud_box;
+    dst[8]  = c->fsr3_sharpen;
+    dst[9]  = c->fsr3_color;
+    dst[10] = c->fsr3_anti_lag ? 1u : 0u;
+    dst[11] = c->fsr3_vrr_pace;
+    dst[12] = c->fsr3_queue;
+    dst[13] = c->fsr3_scenes;
+    dst[14] = c->motion_blur ? 1u : 0u;
+    dst[15] = c->fsr3_hdr;
+    dst[16] = c->thermal_guard ? 1u : 0u;
+}
+
+static int apply_gtab_diff(struct viu_config *c, const uint32_t vals[VIU_GTAB_ROWS],
+                           uint32_t shadow[VIU_GTAB_ROWS]) {
+    int chg = 0;
+    uint32_t i;
+    for (i = 0u; i < VIU_GTAB_ROWS; i++) {
+        uint32_t v = vals[i];
+        if (v == shadow[i])
+            continue;
+        chg = 1;
+        switch (i) {
+        case 0:  c->fsr3_enabled    = v & 1u; break;
+        case 1:  c->fsr3_generator  = v & 1u; break;
+        case 2:
+            c->fsr3_mode    = v;
+            c->fsr3_enabled = 1u;
+            if (v == 0u)      { c->fsr3_anti_lag = 0u; c->fps = 30u; }
+            else if (v == 1u) { c->fsr3_anti_lag = 1u; c->fps = 40u; }
+            else              { c->fsr3_anti_lag = 1u; c->fps = 60u; }
+            break;
+        case 3:  c->render_res      = v; break;
+        case 4:  c->fsr3_anti_ghost = v; break;
+        case 5:  c->fsr3_ui_masks   = v; break;
+        case 6:  c->fsr3_overlay    = v; break;
+        case 7:  c->fsr3_hud_box    = v; break;
+        case 8:  c->fsr3_sharpen    = v; break;
+        case 9:  c->fsr3_color      = v; break;
+        case 10: c->fsr3_anti_lag   = v & 1u; break;
+        case 11: c->fsr3_vrr_pace   = v; break;
+        case 12: c->fsr3_queue      = v; break;
+        case 13: c->fsr3_scenes     = v; break;
+        case 14: c->motion_blur     = v & 1u; break;
+        case 15: c->fsr3_hdr        = v; break;
+        case 16: c->thermal_guard   = v & 1u; break;
+        default: break;
+        }
+    }
+    if (chg) {
+        viu_config_clamp(c);
+        cfg_to_gtab(shadow, c);
+    }
+    return chg;
 }
 
 #ifdef HOST_TEST
@@ -168,6 +234,125 @@ static size_t emit_boot_stub(uint8_t *out, size_t cap, uint64_t boot_va) {
     return n;
 }
 
+static int install_gtab_hooks_held(uint32_t pid, uint64_t base,
+                                   const struct viu_game_target *t,
+                                   uint64_t mapped_va) {
+    static const uint8_t k_orig_text[8] = { 0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56 };
+    static const uint8_t k_orig_tab[7]  = { 0x49, 0x8b, 0x45, 0x00, 0x4c, 0x89, 0xef };
+    uint8_t orig_text[8], orig_tab[7], orig_rows[5];
+    uint8_t p_text[8], p_tab[7], p_rows[5];
+    uint8_t stub[256], verify[256];
+    uint64_t cave_va = 0;
+    uint64_t s_text, s_tab, s_rows, all_rows;
+    int32_t expected_rows_rel, rel;
+    size_t off_text, off_tab, off_rows, n = 0;
+    uint64_t target;
+
+    if (!t->gt_text_site_rva || !t->gt_tab_site_rva || !t->gt_rows_site_rva ||
+        !t->gt_all_rows_rva || !t->gt_tab_alloc_rva)
+        return 0;
+
+    s_text   = base + t->gt_text_site_rva;
+    s_tab    = base + t->gt_tab_site_rva;
+    s_rows   = base + t->gt_rows_site_rva;
+    all_rows = base + t->gt_all_rows_rva;
+
+    if (viu_mem_read(pid, s_text, orig_text, sizeof(orig_text)) != 0 ||
+        viu_mem_read(pid, s_tab,  orig_tab,  sizeof(orig_tab))  != 0 ||
+        viu_mem_read(pid, s_rows, orig_rows, sizeof(orig_rows)) != 0)
+        return 0;
+
+    if (memcmp(orig_text, k_orig_text, sizeof(k_orig_text)) != 0 ||
+        memcmp(orig_tab,  k_orig_tab,  sizeof(k_orig_tab))  != 0 ||
+        orig_rows[0] != 0xe8u) {
+        viu_log("WARN", "gtab: site bytes mismatch; Settings tab skipped");
+        return 0;
+    }
+    memcpy(&expected_rows_rel, orig_rows + 1, 4u);
+    if ((int64_t)(s_rows + 5ull) + (int64_t)expected_rows_rel != (int64_t)all_rows) {
+        viu_log("WARN", "gtab: rows_site target mismatch; Settings tab skipped");
+        return 0;
+    }
+
+    if (!viu_vma_find_eboot_cave(pid, base, sizeof(stub), &cave_va)) {
+        viu_log("WARN", "gtab: no eboot cave (256 B); Settings tab skipped");
+        return 0;
+    }
+
+    memset(stub, 0xcc, sizeof(stub));
+
+    /* 1. gt_text_trampoline */
+    off_text = n;
+    target = mapped_va + VIU_MENU_OFF_GT_TEXT;
+    stub[n++] = 0x48; stub[n++] = 0xb8; memcpy(stub + n, &target, 8u); n += 8u;
+    stub[n++] = 0xff; stub[n++] = 0xd0;
+    stub[n++] = 0x48; stub[n++] = 0x85; stub[n++] = 0xc0;
+    stub[n++] = 0x75; stub[n++] = 0x0d;
+    memcpy(stub + n, k_orig_text, 8u); n += 8u;
+    rel = (int32_t)((int64_t)(s_text + 8ull) - (int64_t)(cave_va + n + 5ull));
+    stub[n++] = 0xe9; memcpy(stub + n, &rel, 4u); n += 4u;
+    stub[n++] = 0xc3;
+
+    /* 2. gt_tab_trampoline */
+    n = (n + 15u) & ~15u;
+    off_tab = n;
+    target = mapped_va + VIU_MENU_OFF_GT_TABS;
+    stub[n++] = 0x48; stub[n++] = 0x83; stub[n++] = 0xec; stub[n++] = 0x08;
+    stub[n++] = 0x4c; stub[n++] = 0x89; stub[n++] = 0xef;
+    stub[n++] = 0x48; stub[n++] = 0x8b; stub[n++] = 0x75; stub[n++] = 0xa8;
+    stub[n++] = 0x48; stub[n++] = 0xb8; memcpy(stub + n, &target, 8u); n += 8u;
+    stub[n++] = 0xff; stub[n++] = 0xd0;
+    stub[n++] = 0x48; stub[n++] = 0x83; stub[n++] = 0xc4; stub[n++] = 0x08;
+    stub[n++] = 0x49; stub[n++] = 0x8b; stub[n++] = 0x45; stub[n++] = 0x00;
+    stub[n++] = 0x4c; stub[n++] = 0x89; stub[n++] = 0xef;
+    stub[n++] = 0xc3;
+
+    /* 3. gt_rows_trampoline */
+    n = (n + 15u) & ~15u;
+    off_rows = n;
+    target = mapped_va + VIU_MENU_OFF_GT_ROWS;
+    stub[n++] = 0x53;
+    rel = (int32_t)((int64_t)all_rows - (int64_t)(cave_va + n + 5ull));
+    stub[n++] = 0xe8; memcpy(stub + n, &rel, 4u); n += 4u;
+    stub[n++] = 0x4c; stub[n++] = 0x89; stub[n++] = 0xe7;
+    stub[n++] = 0x48; stub[n++] = 0xb8; memcpy(stub + n, &target, 8u); n += 8u;
+    stub[n++] = 0xff; stub[n++] = 0xd0;
+    stub[n++] = 0x5b;
+    stub[n++] = 0xc3;
+
+    if (n > sizeof(stub) ||
+        viu_mem_write_code(pid, cave_va, stub, sizeof(stub)) != 0 ||
+        viu_mem_read(pid, cave_va, verify, sizeof(verify)) != 0 ||
+        memcmp(verify, stub, sizeof(stub)) != 0)
+        return 0;
+
+    /* Build site patches */
+    rel = (int32_t)((int64_t)(cave_va + off_text) - (int64_t)(s_text + 5ull));
+    p_text[0] = 0xe9; memcpy(p_text + 1, &rel, 4u);
+    p_text[5] = 0x90; p_text[6] = 0x90; p_text[7] = 0x90;
+
+    rel = (int32_t)((int64_t)(cave_va + off_tab) - (int64_t)(s_tab + 5ull));
+    p_tab[0] = 0xe8; memcpy(p_tab + 1, &rel, 4u);
+    p_tab[5] = 0x66; p_tab[6] = 0x90;
+
+    rel = (int32_t)((int64_t)(cave_va + off_rows) - (int64_t)(s_rows + 5ull));
+    p_rows[0] = 0xe8; memcpy(p_rows + 1, &rel, 4u);
+
+    if (viu_mem_write_code(pid, s_text, p_text, sizeof(p_text)) != 0 ||
+        viu_mem_write_code(pid, s_tab,  p_tab,  sizeof(p_tab))  != 0 ||
+        viu_mem_write_code(pid, s_rows, p_rows, sizeof(p_rows)) != 0) {
+        viu_mem_write_code(pid, s_text, orig_text, sizeof(orig_text));
+        viu_mem_write_code(pid, s_tab,  orig_tab,  sizeof(orig_tab));
+        viu_mem_write_code(pid, s_rows, orig_rows, sizeof(orig_rows));
+        return 0;
+    }
+
+    g_menu.gt_cave_va = cave_va;
+    g_menu.gtab_installed = 1;
+    viu_log("OK", "gtab: Pause->Settings VI-UNLOCK tab installed @ 0x%llx", (unsigned long long)cave_va);
+    return 1;
+}
+
 static void apply_relr(uint8_t *img, uint64_t distance) {
     size_t i;
     uint64_t next = 0ull;
@@ -229,6 +414,8 @@ int viu_menu_arm(uint32_t pid, long long start_us, uint64_t base,
             g_menu.mapped_va      = boot.mapped_va;
             g_menu.hdr_va         = hdr_va;
             g_menu.orig_acquire   = hdr.orig_acquire;
+            g_menu.gt_cave_va     = boot.gt_cave_va;
+            g_menu.gtab_installed = (int)boot.gtab_installed;
             g_menu.last_menu_seq  = hdr.menu_seq;
             g_menu.last_reset_seq = hdr.reset_seq;
             g_menu.state          = VIU_MENU_RUNNING;
@@ -236,6 +423,8 @@ int viu_menu_arm(uint32_t pid, long long start_us, uint64_t base,
             if (cfg) {
                 cfg_to_menu(&hdr.host_cfg, cfg);
                 hdr.host_seq++;
+                cfg_to_gtab(hdr.gtab_values, cfg);
+                cfg_to_gtab(g_menu.gtab_shadow, cfg);
                 snprintf(hdr.version, sizeof(hdr.version), "%s", VIU_VERSION);
                 viu_mem_write_rw(pid, hdr_va, &hdr, sizeof(hdr));
             }
@@ -335,9 +524,28 @@ static int deploy_menu_core(uint32_t pid, long long start_us, uint64_t base,
     hdr.gfx_get_mem    = base + t->gfx_get_mem_rva;
     hdr.gfx_invoke_mem = base + t->gfx_invoke_mem_rva;
     hdr.gfx_release    = base + t->gfx_release_rva;
+
+    if (t->gt_text_site_rva && t->gt_tab_site_rva && t->gt_rows_site_rva) {
+        size_t fi;
+        hdr.gtab_active    = 1u;
+        hdr.gt_tab_alloc   = base + t->gt_tab_alloc_rva;
+        hdr.gt_tab_make    = base + t->gt_tab_make_rva;
+        hdr.gt_tab_class   = base + t->gt_tab_class_rva;
+        hdr.gt_tab_add     = base + t->gt_tab_add_rva;
+        hdr.gt_add_row     = base + t->gt_add_row_rva;
+        hdr.gt_attr_slot2  = base + t->gt_attr_slot2_rva;
+        hdr.gt_tab_def_ptr = base + t->gt_tab_def_ptr_rva;
+        hdr.gt_member_vt   = base + t->gt_member_vt_rva;
+        for (fi = 0u; fi < 17u; fi++)
+            hdr.gt_fields[fi] = base + t->gt_field_rvas[fi];
+    }
+
     hdr.host_seq       = 1u;
-    if (cfg)
+    if (cfg) {
         cfg_to_menu(&hdr.host_cfg, cfg);
+        cfg_to_gtab(hdr.gtab_values, cfg);
+        cfg_to_gtab(g_menu.gtab_shadow, cfg);
+    }
     snprintf(hdr.version, sizeof(hdr.version), "%s", VIU_VERSION);
     memcpy(img + VIU_MENU_OFF_HDR, &hdr, sizeof(hdr));
 
@@ -362,6 +570,15 @@ static int deploy_menu_core(uint32_t pid, long long start_us, uint64_t base,
         viu_mem_write_rw(pid, base + t->acquire_slot_rva, &g_menu.orig_acquire, 8u);
         viu_proc_resume(pid);
         return 0;
+    }
+
+    if (hdr.gtab_active && install_gtab_hooks_held(pid, base, t, mapped_va)) {
+        struct viu_menu_boot boot_upd;
+        if (viu_mem_read(pid, g_menu.boot_va, &boot_upd, sizeof(boot_upd)) == 0) {
+            boot_upd.gtab_installed = 1u;
+            boot_upd.gt_cave_va     = g_menu.gt_cave_va;
+            viu_mem_write_rw(pid, g_menu.boot_va, &boot_upd, sizeof(boot_upd));
+        }
     }
 
     viu_proc_resume(pid);
@@ -409,7 +626,7 @@ void viu_menu_tick(uint32_t pid, long long start_us, uint64_t base,
 
         if (hdr.hud_ready && !g_menu.hud_notified) {
             g_menu.hud_notified = 1;
-            viu_notify("VI-unlock v%s: In-game menu ready\nPress L1 + R1 + D-Pad Down", VIU_VERSION);
+            viu_notify("VI-unlock v%s: Pause > Settings > VI-UNLOCK\n(or press L1 + R1 + D-Pad Down)", VIU_VERSION);
         }
 
         if (hdr.reset_seq != g_menu.last_reset_seq && cfg) {
@@ -424,12 +641,23 @@ void viu_menu_tick(uint32_t pid, long long start_us, uint64_t base,
             g_menu.last_menu_seq = hdr.menu_seq;
             menu_to_cfg(cfg, &hdr.menu_cfg);
             viu_config_save(cfg, VIU_CONFIG_PATH);
+            g_menu.cfg_dirty = 1;
             if (out_cfg_changed) *out_cfg_changed = 1;
-            viu_log("INFO", "menu: updated config from in-game menu (en=%u gen=%u mode=%u res=%u)",
+            viu_log("INFO", "menu: updated config from in-game overlay (en=%u gen=%u mode=%u res=%u)",
                     cfg->fsr3_enabled, cfg->fsr3_generator, cfg->fsr3_mode, cfg->render_res);
+        } else if (g_menu.gtab_installed && cfg) {
+            uint32_t gvals[VIU_GTAB_ROWS];
+            memcpy(gvals, (const void *)hdr.gtab_values, sizeof(gvals));
+            if (apply_gtab_diff(cfg, gvals, g_menu.gtab_shadow)) {
+                viu_config_save(cfg, VIU_CONFIG_PATH);
+                g_menu.cfg_dirty = 1;
+                if (out_cfg_changed) *out_cfg_changed = 1;
+                viu_log("INFO", "gtab: updated config from Settings tab (en=%u gen=%u mode=%u res=%u)",
+                        cfg->fsr3_enabled, cfg->fsr3_generator, cfg->fsr3_mode, cfg->render_res);
+            }
         }
 
-        /* Push live telemetry + host config changes back to in-game menu */
+        /* Push live telemetry + host config changes back to in-game menu & Settings tab */
         {
             uint32_t gfps = telem ? telem->game_fps : 0u;
             uint32_t sfps = telem ? telem->shown_fps : 0u;
@@ -440,12 +668,19 @@ void viu_menu_tick(uint32_t pid, long long start_us, uint64_t base,
                            hdr.generator != gen || hdr.fg_state != st);
             if (need_wr) {
                 if (g_menu.cfg_dirty && cfg) {
+                    uint32_t gvals[VIU_GTAB_ROWS];
                     cfg_to_menu(&hdr.host_cfg, cfg);
                     hdr.host_seq++;
+                    cfg_to_gtab(gvals, cfg);
+                    cfg_to_gtab(g_menu.gtab_shadow, cfg);
                     g_menu.cfg_dirty = 0;
                     viu_mem_write_rw(pid, g_menu.hdr_va + offsetof(struct viu_menu_hdr, host_seq),
                                      (const void *)&hdr.host_seq,
                                      sizeof(hdr.host_seq) + sizeof(hdr.pad0) + sizeof(hdr.host_cfg));
+                    if (g_menu.gtab_installed) {
+                        viu_mem_write_rw(pid, g_menu.hdr_va + offsetof(struct viu_menu_hdr, gtab_values),
+                                         gvals, sizeof(gvals));
+                    }
                 }
                 viu_mem_write_rw(pid, g_menu.hdr_va + offsetof(struct viu_menu_hdr, game_fps),
                                  &gfps, 4u);
