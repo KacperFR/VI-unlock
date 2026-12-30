@@ -3,8 +3,9 @@
 </p>
 
 # VI-unlock
+I made this because people were asking for it, FG-NG is probably better tho.?
 
-Standalone AMD FSR 3.1 frame generation payload for **Grand Theft Auto VI** on jailbroken PS5 and PS5 Pro (**FW 14.00–14.42**). I made this because people were asking for it, FG-NG is better tho.
+Standalone AMD FSR 3.1 frame generation payload for **Grand Theft Auto VI** on jailbroken PS5 and PS5 Pro (**FW 14.00–14.42**).
 
 Supports **GTA VI `01.003.001`** and **`01.000–01.002`** across all three title IDs (`PPSA38500`, `PPSA01547`, `PPSA29660`).
 
