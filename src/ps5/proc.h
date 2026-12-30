@@ -44,8 +44,17 @@ int viu_mem_write_rw(uint32_t pid, uint64_t va, const void *src, size_t len);
 int viu_mem_write_code(uint32_t pid, uint64_t va, const void *src, size_t len);
 
 /* VMA queries via sysctl(KERN_PROC_VMMAP). */
-int viu_vma_find(uint32_t pid, uint64_t va, size_t len, struct viu_vma *out);
-int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va);
+struct viu_cave_span {
+    uint64_t start;
+    uint64_t end;
+};
+
+int  viu_vma_find(uint32_t pid, uint64_t va, size_t len, struct viu_vma *out);
+int  viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va);
+int  viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes,
+                               const struct viu_cave_span *used, size_t used_count,
+                               uint64_t *out_cave_va);
+void viu_vma_dump_exec(uint32_t pid);
 
 /* Resolve a symbol inside a HELD process (caller MUST hold via viu_proc_hold). */
 uint64_t viu_sym_resolve_held(uint32_t pid, long long start_us,

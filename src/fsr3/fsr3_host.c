@@ -32,6 +32,22 @@ extern uint64_t sceKernelGetTscFrequency(void);
 #define VIU_UI_MEM_PATH      "/data/vi-unlock/uimask-ok.txt"
 #define VIU_DISPLAY_BYTES    33423360u /* 3840 x 2176 x 4 */
 #define VIU_STOCK_STEP_BITS  0x3d088889u /* 1/30f */
+#define VIU_CAVE_MAP_MAGIC   0x5649554341564531ull /* "VIUCAVE1" */
+#define VIU_CAVE_MAP_OFFSET  0xf10u
+
+struct viu_cave_map {
+    uint64_t magic;
+    uint64_t regstub_va;
+    uint64_t stub_va;
+    uint64_t applystub_va;
+    uint64_t padstub_va;
+};
+
+#ifndef HOST_TEST
+_Static_assert(VIU_CAVE_MAP_OFFSET >= NG_SPARE_PATCH_LO + 0x10u &&
+               VIU_CAVE_MAP_OFFSET + sizeof(struct viu_cave_map) <= NG_SPARE_PATCH_HI,
+               "cave_map overlaps NG spare patch window");
+#endif
 
 static struct {
     enum viu_fsr3_state state;
@@ -40,6 +56,10 @@ static struct {
     uint64_t  base;
     uint64_t  shared_at;
     uint64_t  cave_va;
+    uint64_t  regstub_va;
+    uint64_t  stub_va;
+    uint64_t  applystub_va;
+    uint64_t  padstub_va;
     uint64_t  flip_slot_va;
     uint64_t  flip_orig;
     uint64_t  apply_slot_va;
@@ -369,14 +389,34 @@ static int pick_upscaler(uint32_t pid, uint64_t base, const struct viu_game_targ
     return 0;
 }
 
+static int write_stub_at(uint32_t pid, uint64_t va, const uint8_t *stub, size_t len,
+                         uint64_t pat, uint64_t shared_val) {
+    uint8_t buf[2048];
+    uint8_t verify[2048];
+    size_t slot = (len + 0x3fu) & ~0x3fu;
+    if (!stub || len == 0u || slot > sizeof(buf))
+        return 0;
+    memset(buf, 0xcc, slot);
+    memcpy(buf, stub, len);
+    if (patch_placeholder(buf, len, pat, shared_val) != 1)
+        return 0;
+    if (viu_mem_write_code(pid, va, buf, slot) != 0 ||
+        viu_mem_read(pid, va, verify, slot) != 0 ||
+        memcmp(verify, buf, slot) != 0)
+        return 0;
+    return 1;
+}
+
 int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
                  const struct viu_game_target *t, const struct viu_config *cfg,
                  int is_pro, int pool_cut_ok) {
     uint8_t bundle[VIU_BUNDLE_SIZE], verify_b[VIU_BUNDLE_SIZE];
     struct ng_launch l;
+    struct viu_cave_map cmap;
     uint64_t shared_at = base + t->shared_page_rva;
     uint64_t launch_at = shared_at + NG_LAUNCH_OFFSET;
     uint64_t cave_va = 0, cur_reg = 0, fn_reg = 0;
+    int split_caves = 0;
     unsigned tries;
 
     viu_fsr3_reset();
@@ -415,8 +455,21 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
         struct ng_launch ex;
         struct ng_shared sh;
         if (viu_mem_read(pid, launch_at, &ex, sizeof(ex)) == 0 && ex.magic == NG_LAUNCH_MAGIC) {
-            if (viu_mem_read(pid, base + t->reg_bufs2_got_rva, &cur_reg, 8u) == 0)
-                g_eng.cave_va = cur_reg - VIU_OFF_REGSTUB;
+            struct viu_cave_map ex_map;
+            if (viu_mem_read(pid, shared_at + VIU_CAVE_MAP_OFFSET, &ex_map, sizeof(ex_map)) == 0 &&
+                ex_map.magic == VIU_CAVE_MAP_MAGIC) {
+                g_eng.cave_va      = ex_map.regstub_va;
+                g_eng.regstub_va   = ex_map.regstub_va;
+                g_eng.stub_va      = ex_map.stub_va;
+                g_eng.applystub_va = ex_map.applystub_va;
+                g_eng.padstub_va   = ex_map.padstub_va;
+            } else if (viu_mem_read(pid, base + t->reg_bufs2_got_rva, &cur_reg, 8u) == 0) {
+                g_eng.cave_va      = cur_reg - VIU_OFF_REGSTUB;
+                g_eng.regstub_va   = g_eng.cave_va + VIU_OFF_REGSTUB;
+                g_eng.stub_va      = g_eng.cave_va + VIU_OFF_STUB;
+                g_eng.applystub_va = g_eng.cave_va + VIU_OFF_APPLYSTUB;
+                g_eng.padstub_va   = g_eng.cave_va + VIU_OFF_PADSTUB;
+            }
             g_eng.fenced = 1;
             g_eng.hz120_granted = (ng_launch_120hz(&ex) == 1) ? 1 : 0;
             g_eng.telem.hz120_granted = (uint32_t)g_eng.hz120_granted;
@@ -468,10 +521,37 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
         return 0;
     }
 
-    if (!viu_vma_find_prx_cave(pid, sizeof(bundle), &cave_va)) {
-        viu_proc_resume(pid);
-        fail_eng("No PRX exec cave found (4352 B)");
-        return 0;
+    memset(&cmap, 0, sizeof(cmap));
+    cmap.magic = VIU_CAVE_MAP_MAGIC;
+    if (viu_vma_find_prx_cave(pid, sizeof(bundle), &cave_va)) {
+        cmap.regstub_va   = cave_va + VIU_OFF_REGSTUB;
+        cmap.stub_va      = cave_va + VIU_OFF_STUB;
+        cmap.applystub_va = cave_va + VIU_OFF_APPLYSTUB;
+        cmap.padstub_va   = cave_va + VIU_OFF_PADSTUB;
+    } else {
+        struct viu_cave_span used[4];
+        static const size_t k_sizes[4] = {
+            VIU_OFF_STUB - VIU_OFF_REGSTUB,
+            VIU_OFF_APPLYSTUB - VIU_OFF_STUB,
+            VIU_OFF_PADSTUB - VIU_OFF_APPLYSTUB,
+            VIU_BUNDLE_SIZE - VIU_OFF_PADSTUB,
+        };
+        uint64_t *ptrs[4] = {
+            &cmap.regstub_va, &cmap.stub_va, &cmap.applystub_va, &cmap.padstub_va
+        };
+        size_t s_idx;
+        split_caves = 1;
+        for (s_idx = 0; s_idx < 4u; s_idx++) {
+            if (!viu_vma_find_exec_cave_ex(pid, k_sizes[s_idx], used, s_idx, ptrs[s_idx])) {
+                viu_vma_dump_exec(pid);
+                viu_proc_resume(pid);
+                fail_eng("No PRX exec cave found (4352 B)");
+                return 0;
+            }
+            used[s_idx].start = *ptrs[s_idx];
+            used[s_idx].end   = *ptrs[s_idx] + k_sizes[s_idx];
+        }
+        cave_va = cmap.regstub_va;
     }
 
     memset(&l, 0, sizeof(l));
@@ -502,11 +582,26 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
     }
     g_eng.image_sum = fnv1a_64(VIU_FSR3_CORE_IMG, VIU_FSR3_CORE_IMG_LEN);
 
+    int code_ok = 0;
+    if (!split_caves) {
+        code_ok = (viu_mem_write_code(pid, cave_va, bundle, sizeof(bundle)) == 0 &&
+                   viu_mem_read(pid, cave_va, verify_b, sizeof(verify_b)) == 0 &&
+                   memcmp(verify_b, bundle, sizeof(bundle)) == 0);
+    } else {
+        code_ok = (write_stub_at(pid, cmap.regstub_va,   VIU_FSR3_REGSTUB_BIN,   VIU_FSR3_REGSTUB_BIN_LEN,
+                                 NG_REGSTUB_PLACEHOLDER,   shared_at + NG_LAUNCH_OFFSET) &&
+                   write_stub_at(pid, cmap.stub_va,      VIU_FSR3_STUB_BIN,      VIU_FSR3_STUB_BIN_LEN,
+                                 NG_STUB_PLACEHOLDER,      shared_at) &&
+                   write_stub_at(pid, cmap.applystub_va, VIU_FSR3_APPLYSTUB_BIN, VIU_FSR3_APPLYSTUB_BIN_LEN,
+                                 NG_APPLYSTUB_PLACEHOLDER, shared_at + NG_APPLY_OFFSET) &&
+                   write_stub_at(pid, cmap.padstub_va,   VIU_FSR3_PADSTUB_BIN,   VIU_FSR3_PADSTUB_BIN_LEN,
+                                 NG_PADSTUB_PLACEHOLDER,   shared_at + NG_PAD_OFFSET));
+    }
+
     if (wr_shared(pid, launch_at, &l, sizeof(l)) != 0 ||
-        viu_mem_write_code(pid, cave_va, bundle, sizeof(bundle)) != 0 ||
-        viu_mem_read(pid, cave_va, verify_b, sizeof(verify_b)) != 0 ||
-        memcmp(verify_b, bundle, sizeof(bundle)) != 0 ||
-        !hook_got64(pid, base + t->reg_bufs2_got_rva, fn_reg, cave_va + VIU_OFF_REGSTUB)) {
+        wr_shared(pid, shared_at + VIU_CAVE_MAP_OFFSET, &cmap, sizeof(cmap)) != 0 ||
+        !code_ok ||
+        !hook_got64(pid, base + t->reg_bufs2_got_rva, fn_reg, cmap.regstub_va)) {
         viu_proc_resume(pid);
         fail_eng("Failed installing FSR 3.1 launch hooks");
         return 0;
@@ -514,7 +609,11 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
 
     viu_proc_resume(pid);
 
-    g_eng.cave_va     = cave_va;
+    g_eng.cave_va      = cave_va;
+    g_eng.regstub_va   = cmap.regstub_va;
+    g_eng.stub_va      = cmap.stub_va;
+    g_eng.applystub_va = cmap.applystub_va;
+    g_eng.padstub_va   = cmap.padstub_va;
     g_eng.fenced      = 1;
     g_eng.state       = VIU_FSR3_WAIT_REG;
     g_eng.telem.state = VIU_FSR3_WAIT_REG;
@@ -560,11 +659,11 @@ static int install_core_hooks(uint32_t pid, long long start_us, uint64_t base,
     }
 
     if (viu_mem_read(pid, base + t->flip_got_rva, &cur_flip, 8u) == 0 &&
-        (cur_flip == fn_flip || cur_flip == g_eng.cave_va + VIU_OFF_STUB)) {
+        (cur_flip == fn_flip || cur_flip == g_eng.stub_va)) {
         flip_slot = base + t->flip_got_rva;
-        flip_alr  = (cur_flip == g_eng.cave_va + VIU_OFF_STUB);
+        flip_alr  = (cur_flip == g_eng.stub_va);
     } else {
-        flip_slot = scan_got(pid, base, t, fn_flip, g_eng.cave_va + VIU_OFF_STUB, &flip_alr);
+        flip_slot = scan_got(pid, base, t, fn_flip, g_eng.stub_va, &flip_alr);
     }
     if (!flip_slot) {
         viu_proc_resume(pid);
@@ -641,7 +740,7 @@ static int install_core_hooks(uint32_t pid, long long start_us, uint64_t base,
             app.fov_last   = 0xa0u;
         }
         if (wr_shared(pid, g_eng.shared_at + NG_APPLY_OFFSET, &app, sizeof(app)) == 0 &&
-            hook_got64(pid, apply_slot, apply_orig, g_eng.cave_va + VIU_OFF_APPLYSTUB)) {
+            hook_got64(pid, apply_slot, apply_orig, g_eng.applystub_va)) {
             g_eng.apply_hooked  = 1;
             g_eng.apply_is_pssr = is_pssr;
             g_eng.apply_slot_va = apply_slot;
@@ -656,17 +755,17 @@ static int install_core_hooks(uint32_t pid, long long start_us, uint64_t base,
     fn_pad = viu_sym_resolve_held(pid, start_us, k_pad_libs, "scePadReadState", "YndgXqQVV7c");
     if (fn_pad) {
         if (viu_mem_read(pid, base + t->pad_got_rva, &cur_pad, 8u) == 0 &&
-            (cur_pad == fn_pad || cur_pad == g_eng.cave_va + VIU_OFF_PADSTUB)) {
+            (cur_pad == fn_pad || cur_pad == g_eng.padstub_va)) {
             pad_slot = base + t->pad_got_rva;
-            pad_alr  = (cur_pad == g_eng.cave_va + VIU_OFF_PADSTUB);
+            pad_alr  = (cur_pad == g_eng.padstub_va);
         } else {
-            pad_slot = scan_got(pid, base, t, fn_pad, g_eng.cave_va + VIU_OFF_PADSTUB, &pad_alr);
+            pad_slot = scan_got(pid, base, t, fn_pad, g_eng.padstub_va, &pad_alr);
         }
         if (pad_slot) {
             pad.magic       = NG_PAD_MAGIC;
             pad.fn_original = fn_pad;
             if (wr_shared(pid, g_eng.shared_at + NG_PAD_OFFSET, &pad, sizeof(pad)) == 0 &&
-                (pad_alr || hook_got64(pid, pad_slot, fn_pad, g_eng.cave_va + VIU_OFF_PADSTUB))) {
+                (pad_alr || hook_got64(pid, pad_slot, fn_pad, g_eng.padstub_va))) {
                 g_eng.pad_hooked  = 1;
                 g_eng.pad_slot_va = pad_slot;
                 g_eng.pad_orig    = fn_pad;
@@ -677,7 +776,7 @@ static int install_core_hooks(uint32_t pid, long long start_us, uint64_t base,
     }
 
     if (wr_shared(pid, g_eng.shared_at, &s, sizeof(s)) != 0 ||
-        (!flip_alr && !hook_got64(pid, flip_slot, fn_flip, g_eng.cave_va + VIU_OFF_STUB))) {
+        (!flip_alr && !hook_got64(pid, flip_slot, fn_flip, g_eng.stub_va))) {
         viu_proc_resume(pid);
         fail_eng("Failed committing sceAgcDcbSetFlip GOT hook");
         return -1;

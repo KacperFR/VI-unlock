@@ -390,13 +390,47 @@ int viu_mem_write_code(uint32_t pid, uint64_t va, const void *src, size_t len) {
     return 0;
 }
 
-int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va) {
+static int vma_matches_tier(const struct kinfo_vmentry *kv, int tier) {
+    uint64_t vlen = (kv->kve_end > kv->kve_start) ? (kv->kve_end - kv->kve_start) : 0ull;
+    if (!(kv->kve_protection & KVME_PROT_EXEC) || vlen == 0ull)
+        return 0;
+    if (tier == 0) {
+        /* Tier 0: classic private PRX RX segments (e.g. libc.prx 512 KB..4 MB). */
+        return kv->kve_start >= 0x100000000ull &&
+               kv->kve_start <  0x800000000ull &&
+               vlen >= 0x80000ull && vlen <= 0x400000ull;
+    }
+    if (tier == 1) {
+        /* Tier 1: any private PRX RX segment >= 16 KB (smaller/larger app PRXs). */
+        return kv->kve_start >= 0x100000000ull &&
+               kv->kve_start <  0x800000000ull &&
+               vlen >= 0x4000ull && vlen <= 0x4000000ull;
+    }
+    if (tier == 2) {
+        /* Tier 2: private eboot.bin RX segment tail (page-aligned .text padding). */
+        return kv->kve_start < 0x100000000ull && vlen >= 0x10000ull;
+    }
+    return 0;
+}
+
+static size_t count_tail_free(const uint8_t *buf, size_t n, size_t *out_k) {
+    size_t k = n;
+    while (k > 0u && (buf[k - 1u] == 0x00 || buf[k - 1u] == 0x90 || buf[k - 1u] == 0xcc))
+        k--;
+    if (out_k)
+        *out_k = k;
+    return n - k;
+}
+
+int viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes,
+                              const struct viu_cave_span *used, size_t used_count,
+                              uint64_t *out_cave_va) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)pid };
     size_t sz = 0;
     uint8_t *buf, *ptr;
-    int found = 0;
+    int tier, found = 0;
 
-    if (!out_cave_va || need_bytes == 0u || need_bytes > 0x2000u)
+    if (!out_cave_va || need_bytes == 0u || need_bytes > 0x3800u)
         return 0;
     if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0u)
         return 0;
@@ -406,42 +440,87 @@ int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va
         free(buf);
         return 0;
     }
-    for (ptr = buf; !found && ptr + offsetof(struct kinfo_vmentry, kve_path) <= buf + sz;) {
-        struct kinfo_vmentry *kv = (struct kinfo_vmentry *)ptr;
-        if (kv->kve_structsize <= 0 || ptr + (size_t)kv->kve_structsize > buf + sz)
-            break;
-        uint64_t vlen = (kv->kve_end > kv->kve_start) ? (kv->kve_end - kv->kve_start) : 0ull;
-        /* Private per-process PRX RX segments live in 0x100000000..0x7ffffffff (e.g. libc.prx
-         * ~1120 KB with ~9 KB zero tail). Never touch >= 0x800000000 shared system libraries. */
-        if ((kv->kve_protection & KVME_PROT_EXEC) &&
-            kv->kve_start >= 0x100000000ull &&
-            kv->kve_start <  0x800000000ull &&
-            vlen >= 0x80000ull && vlen <= 0x400000ull) {
-            uint8_t tail[0x2400];
-            size_t tail_sz = sizeof(tail);
-            uint64_t scan_va = kv->kve_end - tail_sz;
-            if (viu_mem_read(pid, scan_va, tail, tail_sz) == 0) {
-                size_t k = tail_sz;
-                while (k > 0u && (tail[k - 1u] == 0x00 || tail[k - 1u] == 0x90 || tail[k - 1u] == 0xcc))
-                    k--;
-                size_t free_tail = tail_sz - k;
-                if (free_tail >= need_bytes + 64u) {
-                    uint64_t cave = (kv->kve_end - need_bytes) & ~0xffull;
-                    if (cave >= scan_va + k + 32u) {
-                        *out_cave_va = cave;
-                        viu_log("OK", "proc: selected PRX exec cave @ 0x%llx (%zu B, tail=%zu B, vma=0x%llx..0x%llx prot=0x%x)",
-                                (unsigned long long)cave, need_bytes, free_tail,
-                                (unsigned long long)kv->kve_start, (unsigned long long)kv->kve_end,
-                                (unsigned)kv->kve_protection);
-                        found = 1;
+
+    for (tier = 0; !found && tier < 3; tier++) {
+        for (ptr = buf; !found && ptr + offsetof(struct kinfo_vmentry, kve_path) <= buf + sz;) {
+            struct kinfo_vmentry *kv = (struct kinfo_vmentry *)ptr;
+            if (kv->kve_structsize <= 0 || ptr + (size_t)kv->kve_structsize > buf + sz)
+                break;
+            if (vma_matches_tier(kv, tier)) {
+                uint64_t vlen = kv->kve_end - kv->kve_start;
+                size_t tail_sz = (vlen < 0x4000ull) ? (size_t)vlen : 0x4000u;
+                uint64_t scan_va = kv->kve_end - tail_sz;
+                uint64_t upper = kv->kve_end;
+                size_t u;
+                for (u = 0; u < used_count; u++) {
+                    if (used[u].end > scan_va && used[u].start < upper)
+                        upper = used[u].start;
+                }
+                if (upper > scan_va + need_bytes + 64u) {
+                    uint8_t tail[0x4000];
+                    size_t read_sz = (size_t)(upper - scan_va);
+                    if (read_sz > sizeof(tail))
+                        read_sz = sizeof(tail);
+                    if (viu_mem_read(pid, scan_va, tail, read_sz) == 0) {
+                        size_t k = 0;
+                        size_t free_tail = count_tail_free(tail, read_sz, &k);
+                        if (free_tail >= need_bytes + 64u) {
+                            uint64_t cave = (upper - need_bytes) & ~0xffull;
+                            if (cave >= scan_va + k + 32u) {
+                                *out_cave_va = cave;
+                                viu_log("OK", "proc: selected exec cave @ 0x%llx (%zu B, tier=%d, tail=%zu B, vma=0x%llx..0x%llx prot=0x%x)",
+                                        (unsigned long long)cave, need_bytes, tier, free_tail,
+                                        (unsigned long long)kv->kve_start, (unsigned long long)kv->kve_end,
+                                        (unsigned)kv->kve_protection);
+                                found = 1;
+                            }
+                        }
                     }
                 }
             }
+            ptr += (size_t)kv->kve_structsize;
+        }
+    }
+    free(buf);
+    return found;
+}
+
+int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va) {
+    return viu_vma_find_exec_cave_ex(pid, need_bytes, NULL, 0u, out_cave_va);
+}
+
+void viu_vma_dump_exec(uint32_t pid) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)pid };
+    size_t sz = 0;
+    uint8_t *buf, *ptr;
+
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0u)
+        return;
+    sz += sz / 4u + 4096u;
+    buf = (uint8_t *)malloc(sz);
+    if (!buf || sysctl(mib, 4, buf, &sz, NULL, 0) != 0) {
+        free(buf);
+        return;
+    }
+    for (ptr = buf; ptr + offsetof(struct kinfo_vmentry, kve_path) <= buf + sz;) {
+        struct kinfo_vmentry *kv = (struct kinfo_vmentry *)ptr;
+        if (kv->kve_structsize <= 0 || ptr + (size_t)kv->kve_structsize > buf + sz)
+            break;
+        if (kv->kve_protection & KVME_PROT_EXEC) {
+            uint64_t vlen = (kv->kve_end > kv->kve_start) ? (kv->kve_end - kv->kve_start) : 0ull;
+            size_t free_tail = 0;
+            if (kv->kve_start < 0x800000000ull && vlen >= 0x4000ull) {
+                uint8_t tail[0x4000];
+                if (viu_mem_read(pid, kv->kve_end - sizeof(tail), tail, sizeof(tail)) == 0)
+                    free_tail = count_tail_free(tail, sizeof(tail), NULL);
+            }
+            viu_log("INFO", "vmmap: RX 0x%llx..0x%llx (%llu KB, prot=0x%x, tail=%zu B)",
+                    (unsigned long long)kv->kve_start, (unsigned long long)kv->kve_end,
+                    (unsigned long long)(vlen >> 10), (unsigned)kv->kve_protection, free_tail);
         }
         ptr += (size_t)kv->kve_structsize;
     }
     free(buf);
-    return found;
 }
 
 uint64_t viu_sym_resolve_held(uint32_t pid, long long start_us,
@@ -496,6 +575,10 @@ int viu_mem_write_rw(uint32_t pid, uint64_t va, const void *src, size_t len) { (
 int viu_mem_write_code(uint32_t pid, uint64_t va, const void *src, size_t len) { (void)pid; (void)va; (void)src; (void)len; return -1; }
 int viu_vma_find(uint32_t pid, uint64_t va, size_t len, struct viu_vma *out) { (void)pid; (void)va; (void)len; (void)out; return 0; }
 int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va) { (void)pid; (void)need_bytes; (void)out_cave_va; return 0; }
+int viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes, const struct viu_cave_span *used, size_t used_count, uint64_t *out_cave_va) {
+    (void)pid; (void)need_bytes; (void)used; (void)used_count; (void)out_cave_va; return 0;
+}
+void viu_vma_dump_exec(uint32_t pid) { (void)pid; }
 uint64_t viu_sym_resolve_held(uint32_t pid, long long start_us, const char *const *libs, const char *name, const char *nid) { (void)pid; (void)start_us; (void)libs; (void)name; (void)nid; return 0; }
 int viu_mprotect_rwx_held(uint32_t pid, long long start_us, uint64_t addr, size_t len) { (void)pid; (void)start_us; (void)addr; (void)len; return -1; }
 #endif

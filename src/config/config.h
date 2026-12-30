@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VIU_VERSION      "0.0.2"
+#define VIU_VERSION      "0.0.3"
 #define VIU_CONFIG_PATH  "/data/vi-unlock/config.txt"
 #define VIU_DEFAULT_PORT 6170u
 
