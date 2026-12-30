@@ -38,6 +38,16 @@ struct viu_game_target {
     uint32_t reg_bufs2_got_rva;     /* sceVideoOutRegisterBuffers2 GOT slot */
     uint32_t pad_got_rva;           /* scePadReadState GOT slot */
 
+    /* In-game Scaleform GFx menu hooks & functions (0 = unsupported) */
+    uint32_t acquire_slot_rva;
+    uint32_t acquire_routine_rva;
+    uint32_t gfx_invoke_rva;
+    uint32_t gfx_set_member_rva;
+    uint32_t gfx_get_var_rva;
+    uint32_t gfx_get_mem_rva;
+    uint32_t gfx_invoke_mem_rva;
+    uint32_t gfx_release_rva;
+
     /* Trailing RW slack page strictly past __bss_end (never zeroed by crt0) */
     uint32_t shared_page_rva;
     uint32_t image_end_rva;

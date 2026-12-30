@@ -9,6 +9,7 @@
 #include "fsr3/abi/common/ng_inject.h"
 #include "fsr3/abi/common/ng_apply.h"
 #include "fsr3/abi/common/ng_pad.h"
+#include "game/menu_host.h"
 #include "game/targets.h"
 
 static void test_config_and_fsr3_mapping(void) {
@@ -70,7 +71,10 @@ static void test_targets_and_bundle(void) {
         assert(t->flip_got_rva >= t->got_lo_rva && t->flip_got_rva < t->got_hi_rva);
         assert(t->reg_bufs2_got_rva >= t->got_lo_rva && t->reg_bufs2_got_rva < t->got_hi_rva);
         assert(t->pad_got_rva >= t->got_lo_rva && t->pad_got_rva < t->got_hi_rva);
+        assert(t->acquire_slot_rva != 0u && t->acquire_routine_rva != 0u && t->gfx_invoke_rva != 0u);
     }
+    viu_menu_reset();
+    assert(viu_menu_is_armed() == 0);
 
     memset(rstub, 0x90, sizeof(rstub));
     memset(fstub, 0x90, sizeof(fstub));

@@ -49,6 +49,7 @@ struct viu_cave_span {
     uint64_t end;
 };
 
+void viu_vma_reset_caves(void);
 int  viu_vma_find(uint32_t pid, uint64_t va, size_t len, struct viu_vma *out);
 int  viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va);
 int  viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes,

@@ -422,6 +422,18 @@ static size_t count_tail_free(const uint8_t *buf, size_t n, size_t *out_k) {
     return n - k;
 }
 
+static struct {
+    uint32_t pid;
+    uint64_t start;
+    uint64_t end;
+} g_resv_caves[16];
+static size_t g_resv_count = 0u;
+
+void viu_vma_reset_caves(void) {
+    memset(g_resv_caves, 0, sizeof(g_resv_caves));
+    g_resv_count = 0u;
+}
+
 int viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes,
                               const struct viu_cave_span *used, size_t used_count,
                               uint64_t *out_cave_va) {
@@ -456,6 +468,11 @@ int viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes,
                     if (used[u].end > scan_va && used[u].start < upper)
                         upper = used[u].start;
                 }
+                for (u = 0; u < g_resv_count; u++) {
+                    if (g_resv_caves[u].pid == pid &&
+                        g_resv_caves[u].end > scan_va && g_resv_caves[u].start < upper)
+                        upper = g_resv_caves[u].start;
+                }
                 if (upper > scan_va + need_bytes + 64u) {
                     uint8_t tail[0x4000];
                     size_t read_sz = (size_t)(upper - scan_va);
@@ -468,6 +485,12 @@ int viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes,
                             uint64_t cave = (upper - need_bytes) & ~0xffull;
                             if (cave >= scan_va + k + 32u) {
                                 *out_cave_va = cave;
+                                if (g_resv_count < (sizeof(g_resv_caves) / sizeof(g_resv_caves[0]))) {
+                                    g_resv_caves[g_resv_count].pid   = pid;
+                                    g_resv_caves[g_resv_count].start = cave;
+                                    g_resv_caves[g_resv_count].end   = upper;
+                                    g_resv_count++;
+                                }
                                 viu_log("OK", "proc: selected exec cave @ 0x%llx (%zu B, tier=%d, tail=%zu B, vma=0x%llx..0x%llx prot=0x%x)",
                                         (unsigned long long)cave, need_bytes, tier, free_tail,
                                         (unsigned long long)kv->kve_start, (unsigned long long)kv->kve_end,
@@ -574,6 +597,7 @@ int viu_mem_read(uint32_t pid, uint64_t va, void *dst, size_t len) { (void)pid; 
 int viu_mem_write_rw(uint32_t pid, uint64_t va, const void *src, size_t len) { (void)pid; (void)va; (void)src; (void)len; return -1; }
 int viu_mem_write_code(uint32_t pid, uint64_t va, const void *src, size_t len) { (void)pid; (void)va; (void)src; (void)len; return -1; }
 int viu_vma_find(uint32_t pid, uint64_t va, size_t len, struct viu_vma *out) { (void)pid; (void)va; (void)len; (void)out; return 0; }
+void viu_vma_reset_caves(void) {}
 int viu_vma_find_prx_cave(uint32_t pid, size_t need_bytes, uint64_t *out_cave_va) { (void)pid; (void)need_bytes; (void)out_cave_va; return 0; }
 int viu_vma_find_exec_cave_ex(uint32_t pid, size_t need_bytes, const struct viu_cave_span *used, size_t used_count, uint64_t *out_cave_va) {
     (void)pid; (void)need_bytes; (void)used; (void)used_count; (void)out_cave_va; return 0;

@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "config/web.h"
 #include "fsr3/fsr3_host.h"
+#include "game/menu_host.h"
 #include "game/targets.h"
 #include "game/unlocker.h"
 #include "ps5/display.h"
@@ -30,6 +31,7 @@ static struct viu_runtime_view g_view;
 static struct viu_proc_info    g_proc;
 static const struct viu_game_target *g_target = NULL;
 static int                     g_hz120 = 0;
+static int                     g_menu_tried = 0;
 static volatile sig_atomic_t   g_quit = 0;
 
 static void on_sig(int sig) {
@@ -107,18 +109,23 @@ static void check_lock_stop(int lock_fd) {
 static void on_web_cfg_updated(void) {
     if (g_view.attached && g_target) {
         viu_unlock_apply_live(g_proc.pid, g_proc.eboot_base, g_target, &g_cfg, g_hz120);
-        if (!g_view.xom_mode)
+        if (!g_view.xom_mode) {
             viu_fsr3_mark_dirty(&g_cfg);
+            viu_menu_mark_dirty();
+        }
     }
 }
 
 static void detach_session(void) {
     if (g_view.attached)
         viu_log("INFO", "session: GTA VI pid %u exited", g_proc.pid);
+    viu_menu_reset();
     viu_fsr3_reset();
+    viu_vma_reset_caves();
     viu_pt_reset_cache();
     g_target = NULL;
     g_hz120 = 0;
+    g_menu_tried = 0;
     memset(&g_proc, 0, sizeof(g_proc));
     g_view.attached = 0;
     g_view.xom_mode = 0;
@@ -138,7 +145,10 @@ static void attach_session(const struct viu_proc_info *pi) {
 
     g_proc = *pi;
     g_hz120 = 0;
+    g_menu_tried = 0;
     viu_pt_reset_cache();
+    viu_vma_reset_caves();
+    viu_menu_reset();
     viu_fsr3_reset();
 
     int held = viu_proc_hold(pi->pid, pi->start_us);
@@ -187,6 +197,8 @@ static void attach_session(const struct viu_proc_info *pi) {
     } else {
         viu_notify("VI-unlock v%s attached to %s (%s)\nFrame Gen: OFF",
                    VIU_VERSION, pi->title_id, t->version_name);
+        g_menu_tried = 1;
+        viu_menu_arm(pi->pid, pi->start_us, pi->eboot_base, t, &g_cfg);
     }
     viu_log_flush();
 }
@@ -235,7 +247,7 @@ int main(void) {
         } else if (!viu_proc_alive(g_proc.pid, g_proc.start_us)) {
             detach_session();
         } else if (!g_view.xom_mode && g_target) {
-            int hz_chg = 0, hz_val = 0;
+            int hz_chg = 0, hz_val = 0, menu_chg = 0;
             viu_fsr3_tick(g_proc.pid, g_proc.start_us, g_proc.eboot_base,
                           g_target, &g_cfg, g_sys.cpu_temp_c, g_sys.soc_temp_c,
                           &hz_chg, &hz_val);
@@ -243,6 +255,19 @@ int main(void) {
             if (hz_chg) {
                 g_hz120 = hz_val;
                 viu_unlock_apply_live(g_proc.pid, g_proc.eboot_base, g_target, &g_cfg, g_hz120);
+            }
+            if (!g_menu_tried &&
+                (!g_cfg.fsr3_enabled ||
+                 g_view.fsr3.state == VIU_FSR3_RUNNING ||
+                 g_view.fsr3.state == VIU_FSR3_ERROR)) {
+                g_menu_tried = 1;
+                viu_menu_arm(g_proc.pid, g_proc.start_us, g_proc.eboot_base, g_target, &g_cfg);
+            }
+            viu_menu_tick(g_proc.pid, g_proc.start_us, g_proc.eboot_base,
+                          g_target, &g_cfg, &g_view.fsr3, &menu_chg);
+            if (menu_chg) {
+                viu_unlock_apply_live(g_proc.pid, g_proc.eboot_base, g_target, &g_cfg, g_hz120);
+                viu_fsr3_mark_dirty(&g_cfg);
             }
         }
 

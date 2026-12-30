@@ -43,7 +43,7 @@ jobs:
             -Isrc -Isrc/fsr3/abi/common -Isrc/fsr3/abi/loader \
             src/tests/test_vi_unlock.c \
             src/ps5/log.c src/ps5/ptwalk.c src/ps5/proc.c src/ps5/display.c src/ps5/tile.c \
-            src/game/targets.c src/game/unlocker.c \
+            src/game/targets.c src/game/unlocker.c src/game/menu_host.c \
             src/fsr3/fsr3_host.c src/fsr3/abi/loader/uiscan.c src/config/config.c \
             -o /tmp/test_vi_unlock
           /tmp/test_vi_unlock
@@ -51,6 +51,7 @@ jobs:
       - name: Fetch & verify FSR 3.1 core blobs
         run: |
           python3 tools/fetch_fsr3_blobs.py src/gen_fsr3_blobs.h /tmp/fsr3-core.elf
+          python3 tools/build_menu_blob.py src/gen_menu_blob.h
 
       - name: Build VI-unlock ELF payload
         env:
