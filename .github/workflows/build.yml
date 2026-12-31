@@ -60,7 +60,7 @@ jobs:
         run: |
           cd src
           make
-          python3 -c "import glob, struct; p=glob.glob('VI-unlock_v*.elf')[0]; d=open(p,'rb').read(); print(p, len(d), 'bytes'); assert len(d)>=650000, f'ELF too small ({len(d)} B)'; assert d.count(struct.pack('<Q',0x3145524F43474E35))>=1, 'core magic missing'; assert b'PS5 FGNG' not in d, 'upstream banner string leaked'; assert b'VIUNLOCK' in d, 'VIUNLOCK banner missing'"
+          python3 -c "import glob, struct; p=glob.glob('VI-unlock_v*.elf')[0]; d=open(p,'rb').read(); print(p, len(d), 'bytes'); assert len(d)>=650000, f'ELF too small ({len(d)} B)'; assert d.count(struct.pack('<Q',0x3145524F43474E35))>=1, 'core magic missing'; assert b'PS5 FGNG' not in d, 'upstream banner string leaked'; assert b'VIUNLOCK' in d, 'VIUNLOCK banner missing'; assert b'/data/vi-unlock/lsfg4.ngp' in d and b'/data/ps5-fg-ng/lsfg4.ngp' not in d, 'LSFG 4 pack path wrong'"
 
       - name: Upload ELF artifact
         uses: actions/upload-artifact@v4

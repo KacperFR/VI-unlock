@@ -269,6 +269,10 @@ static void publish_menu_cfg(int is_reset) {
     __atomic_add_fetch(&viu_menu_hdr.menu_seq, 1u, __ATOMIC_RELEASE);
 }
 
+static const char *gen_name(uint32_t generator) {
+    return generator == 0u ? "MOTION" : generator == 2u ? "LSFG 4" : "FSR 3.1";
+}
+
 static uint32_t wrap_step(uint32_t cur, uint32_t count, int dir) {
     if (dir < 0) return (cur == 0u) ? (count - 1u) : (cur - 1u);
     return (cur + 1u >= count) ? 0u : (cur + 1u);
@@ -285,7 +289,7 @@ static void adjust_row(uint32_t row, int dir) {
     int is_reset = 0;
     switch (row) {
     case 0: g_cfg.fsr3_enabled = g_cfg.fsr3_enabled ? 0u : 1u; break;
-    case 1: g_cfg.fsr3_generator = g_cfg.fsr3_generator ? 0u : 1u; break;
+    case 1: g_cfg.fsr3_generator = wrap_step(g_cfg.fsr3_generator, 3u, dir); break;
     case 2:
         g_cfg.fsr3_mode = wrap_step(g_cfg.fsr3_mode, 4u, dir);
         g_cfg.fsr3_enabled = 1u;
@@ -552,7 +556,7 @@ static void format_row(uint32_t row, const struct viu_menu_cfg *c,
     tw_init(&w, val_buf, val_cap);
     switch (row) {
     case 0:  *out_label = "Frame Generation"; tw_str(&w, c->fsr3_enabled ? "ON" : "OFF"); break;
-    case 1:  *out_label = "Generator";        tw_str(&w, c->fsr3_generator == 0u ? "MOTION" : "FSR 3.1"); break;
+    case 1:  *out_label = "Generator";        tw_str(&w, gen_name(c->fsr3_generator)); break;
     case 2:  *out_label = "Frame Rate Mode";  tw_str(&w, k_modes[c->fsr3_mode <= 3u ? c->fsr3_mode : 0u]); break;
     case 3:  *out_label = "Internal Res (Restart)"; tw_str(&w, k_res[c->render_res <= 4u ? c->render_res : 0u]); break;
     case 4:  *out_label = "Anti-Ghosting";    tw_str(&w, k_ag[c->fsr3_anti_ghost <= 2u ? c->fsr3_anti_ghost : 1u]); break;
@@ -624,7 +628,7 @@ void viu_menu_render_hook(void *holder) {
     tw_str(&w, "VI-UNLOCK v");
     tw_str(&w, viu_menu_hdr.version);
     tw_str(&w, "   [");
-    tw_str(&w, c.fsr3_enabled ? (c.fsr3_generator == 0u ? "MOTION" : "FSR 3.1") : "OFF");
+    tw_str(&w, c.fsr3_enabled ? gen_name(c.fsr3_generator) : "OFF");
     if (viu_menu_hdr.shown_fps > 0u) {
         tw_str(&w, " ");
         tw_u32(&w, viu_menu_hdr.game_fps);
@@ -705,8 +709,8 @@ struct gtab_row_spec {
 };
 
 static const struct gtab_row_spec k_gtab_rows[VIU_GTAB_ROWS] = {
-    { 0u, 1u,   0u, 0u, 1u, "Frame Generation",    "Enable VI-unlock frame generation (FSR 3.1 or MOTION)." },
-    { 0u, 1u,   0u, 0u, 1u, "Use AMD FSR 3.1",     "On = AMD FSR 3.1 (least GPU time). Off = MOTION (native motion-vector warp)." },
+    { 0u, 1u,   0u, 0u, 1u, "Frame Generation",    "Enable VI-unlock frame generation (FSR 3.1, MOTION or LSFG 4)." },
+    { 0u, 2u,   0u, 1u, 1u, "Generator",           "0 = MOTION (native motion-vector warp), 1 = AMD FSR 3.1 (least GPU time), 2 = LSFG 4 (needs your own pack file)." },
     { 0u, 3u,   0u, 1u, 0u, "Frame Rate Mode",     "0 = 30->60 (60Hz), 1 = 40->120 (120Hz), 2 = 60->120 (Pro 120Hz), 3 = Unlocked." },
     { 0u, 4u,   0u, 1u, 0u, "Internal Resolution", "0 = Auto (1080p Base / Stock Pro), 1 = 1080p, 2 = 1188p, 3 = 1260p, 4 = 1440p. Restart GTA VI to apply." },
     { 1u, 2u,   0u, 1u, 1u, "Anti-Ghosting",       "0 = Stock, 1 = Clean (removes character outline halos), 2 = Strong." },

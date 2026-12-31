@@ -12,6 +12,7 @@
 enum viu_fg_generator {
     VIU_GEN_MOTION = 0,
     VIU_GEN_FSR3   = 1,
+    VIU_GEN_LSFG4  = 2, /* needs the user's own pack (/data/vi-unlock/lsfg4.ngp), else MOTION runs */
 };
 
 enum viu_fsr3_mode {
@@ -22,8 +23,8 @@ enum viu_fsr3_mode {
 };
 
 struct viu_config {
-    uint32_t fsr3_enabled;    /* 0/1: Frame Generation (FSR 3.1 / MOTION) */
-    uint32_t fsr3_generator;  /* 0=MOTION, 1=FSR 3.1 (default) */
+    uint32_t fsr3_enabled;    /* 0/1: Frame Generation (FSR 3.1 / MOTION / LSFG 4) */
+    uint32_t fsr3_generator;  /* 0=MOTION, 1=FSR 3.1 (default), 2=LSFG 4 */
     uint32_t fsr3_mode;       /* 0=30->60, 1=40->120, 2=60->120, 3=Unlocked */
     uint32_t fsr3_anti_ghost; /* 0=Stock, 1=Clean (default), 2=Strong */
     uint32_t fsr3_ui_masks;   /* 0=OFF, 1=Exact 4K UI Masks (default), 2=Debug Magenta */
@@ -49,6 +50,7 @@ void viu_config_clamp(struct viu_config *cfg);
 int  viu_config_set_kv(struct viu_config *cfg, const char *key, const char *val);
 int  viu_config_load(struct viu_config *cfg, const char *path);
 int  viu_config_save(const struct viu_config *cfg, const char *path);
+const char *viu_generator_name(uint32_t generator);
 int  viu_config_to_json(const struct viu_config *cfg, char *buf, size_t cap);
 
 #endif /* VIU_CONFIG_H */

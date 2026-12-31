@@ -20,7 +20,7 @@ enum viu_fsr3_state {
 
 struct viu_fsr3_telemetry {
     uint32_t state;
-    uint32_t generator; /* 0=MOTION, 1=FSR 3.1 */
+    uint32_t generator; /* 0=MOTION, 1=FSR 3.1, 2=LSFG 4 (the setting; pack_state says whether it runs) */
     uint32_t mode;
     uint32_t game_fps;
     uint32_t gen_fps;
@@ -33,6 +33,9 @@ struct viu_fsr3_telemetry {
     uint32_t warp_frames;
     uint32_t mix_frames;
     uint32_t fsr3_state;
+    uint32_t pack_state;  /* enum ng_pack_state (abi/common/ng_pace.h) */
+    uint32_t pack_why;    /* enum ng_pack_why */
+    uint32_t pack_frames; /* game frames LSFG 4 added frames to */
     uint32_t fail_code;
     char     status_msg[96];
 };
@@ -45,6 +48,7 @@ struct viu_fsr3_telemetry {
 
 /* Pure testable helpers */
 void viu_fsr3_fill_cfg(struct ng_cfg *out, const struct viu_config *cfg);
+const char *viu_fsr3_pack_why(uint32_t why);
 int  viu_fsr3_build_bundle(uint8_t bundle[VIU_BUNDLE_SIZE], uint64_t shared_at,
                            const uint8_t *regstub, size_t regstub_len,
                            const uint8_t *stub, size_t stub_len,

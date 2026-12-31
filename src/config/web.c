@@ -165,7 +165,7 @@ static void handle_conn(int cfd, struct viu_runtime_view *view) {
             "\"fsr3\":{\"state\":%u,\"generator\":%u,\"mode\":%u,\"game_fps\":%u,\"gen_fps\":%u,"
             "\"shown_fps\":%u,\"hdr\":%u,\"ui_masks\":%u,\"hz120\":%u,"
             "\"upscaler_calls\":%u,\"fsr3_frames\":%u,\"warp_frames\":%u,\"mix_frames\":%u,"
-            "\"fsr3_state\":%u,\"fail\":%u,\"msg\":\"%s\"},"
+            "\"fsr3_state\":%u,\"pack_state\":%u,\"pack_why\":%u,\"pack_frames\":%u,\"fail\":%u,\"msg\":\"%s\"},"
             "\"config\":%s}",
             VIU_VERSION, view->attached, view->xom_mode, view->pid,
             view->title_id, view->game_ver,
@@ -174,7 +174,8 @@ static void handle_conn(int cfd, struct viu_runtime_view *view) {
             view->fsr3.state, view->fsr3.generator, view->fsr3.mode, view->fsr3.game_fps, view->fsr3.gen_fps,
             view->fsr3.shown_fps, view->fsr3.hdr_on, view->fsr3.ui_masks_on, view->fsr3.hz120_granted,
             view->fsr3.upscaler_calls, view->fsr3.fsr3_frames, view->fsr3.warp_frames, view->fsr3.mix_frames,
-            view->fsr3.fsr3_state, view->fsr3.fail_code,
+            view->fsr3.fsr3_state, view->fsr3.pack_state, view->fsr3.pack_why, view->fsr3.pack_frames,
+            view->fsr3.fail_code,
             view->fsr3.status_msg[0] ? view->fsr3.status_msg : "",
             cfg_json);
         if (len > 0) {

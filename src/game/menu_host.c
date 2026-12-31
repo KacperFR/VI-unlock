@@ -98,7 +98,7 @@ static void menu_to_cfg(struct viu_config *dst, const struct viu_menu_cfg *src) 
 
 static void cfg_to_gtab(volatile uint32_t dst[VIU_GTAB_ROWS], const struct viu_config *c) {
     dst[0]  = c->fsr3_enabled ? 1u : 0u;
-    dst[1]  = c->fsr3_generator ? 1u : 0u;
+    dst[1]  = c->fsr3_generator;
     dst[2]  = c->fsr3_mode;
     dst[3]  = c->render_res;
     dst[4]  = c->fsr3_anti_ghost;
@@ -127,7 +127,7 @@ static int apply_gtab_diff(struct viu_config *c, const uint32_t vals[VIU_GTAB_RO
         chg = 1;
         switch (i) {
         case 0:  c->fsr3_enabled    = v & 1u; break;
-        case 1:  c->fsr3_generator  = v & 1u; break;
+        case 1:  c->fsr3_generator  = v; break;
         case 2:
             c->fsr3_mode    = v;
             c->fsr3_enabled = 1u;
@@ -171,6 +171,7 @@ void viu_menu_tick(uint32_t pid, long long start_us, uint64_t base,
                    int *out_cfg_changed) {
     (void)pid; (void)start_us; (void)base; (void)t; (void)cfg; (void)telem;
     if (out_cfg_changed) *out_cfg_changed = 0;
+    (void)cfg_to_menu; (void)menu_to_cfg; (void)apply_gtab_diff;
 }
 #else
 
