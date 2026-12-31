@@ -5,6 +5,7 @@
 #include "../ps5/proc.h"
 
 #include "abi/common/ng_abi.h"
+#include "abi/common/ng_pace.h"
 #include "abi/common/ng_spare.h"
 #include "abi/common/ng_game.h"
 #include "abi/loader/uiscan.h"
@@ -29,6 +30,7 @@ extern uint64_t sceKernelGetTscFrequency(void);
 
 #define VIU_CORE_DIR         "/data/vi-unlock"
 #define VIU_CORE_IMG_PATH    "/data/vi-unlock/core.img"
+#define VIU_PACK_PATH        "/data/vi-unlock/lsfg4.ngp" /* the user's own; the core opens it (tools/fetch_fsr3_blobs.py) */
 #define VIU_UI_MEM_PATH      "/data/vi-unlock/uimask-ok.txt"
 #define VIU_DISPLAY_BYTES    33423360u /* 3840 x 2176 x 4 */
 #define VIU_STOCK_STEP_BITS  0x3d088889u /* 1/30f */
@@ -103,7 +105,7 @@ void viu_fsr3_fill_cfg(struct ng_cfg *out, const struct viu_config *cfg) {
     if (!cfg)
         return;
     out->enabled     = cfg->fsr3_enabled ? 1 : 0;
-    out->generator   = (cfg->fsr3_generator <= VIU_GEN_FSR3) ? (int32_t)cfg->fsr3_generator : 1; /* 0 = MOTION, 1 = FSR 3.1 */
+    out->generator   = (cfg->fsr3_generator <= VIU_GEN_LSFG4) ? (int32_t)cfg->fsr3_generator : 1; /* 0 = MOTION, 1 = FSR 3.1, 2 = LSFG 4 (tools/fetch_fsr3_blobs.py GEN_PICK) */
     out->mode        = (cfg->fsr3_mode <= 3u) ? (int32_t)cfg->fsr3_mode : 0;
     out->sharpen     = (cfg->fsr3_sharpen <= 100u) ? (int32_t)cfg->fsr3_sharpen : 40;
     out->color       = (cfg->fsr3_color <= 3u) ? (int32_t)cfg->fsr3_color : 0;
@@ -194,6 +196,25 @@ int viu_fsr3_region_ok(uint64_t at, uint64_t bytes, uint64_t want, uint64_t alig
     return 1;
 }
 
+/* Short: the Web UI's status line and the log show it */
+const char *viu_fsr3_pack_why(uint32_t why) {
+    switch (why) {
+    case NG_PACK_NO_FILE:   return "no lsfg4.ngp when the game started";
+    case NG_PACK_GPU_BLOCK: return "no room in GPU memory";
+    case NG_PACK_TOO_LARGE: return "pack too large";
+    case NG_PACK_READ:      return "pack could not be read";
+    case NG_PACK_BAD:       return "pack damaged, make it again";
+    case NG_PACK_FRAME:     return "pack is not for 3840x2160";
+    case NG_PACK_FIT:       return "pack does not fit";
+    case NG_PACK_CMD_ROOM:  return "command buffer full, retrying";
+    case NG_PACK_MEM_FREE:  return "too little free memory";
+    case NG_PACK_MEM_ALLOC:
+    case NG_PACK_MEM_MAP:   return "memory refused";
+    case NG_PACK_REACH:     return "pack out of shader reach";
+    default:                return "unknown reason";
+    }
+}
+
 void viu_fsr3_reset(void) {
     memset(&g_eng, 0, sizeof(g_eng));
     g_eng.state = VIU_FSR3_IDLE;
@@ -254,6 +275,41 @@ static uint64_t fnv1a_64(const uint8_t *p, size_t n) {
     for (i = 0; i < n; i++)
         h = (h ^ (uint64_t)p[i]) * 1099511628211ull;
     return h;
+}
+
+/* What really runs: the core puts MOTION in place of LSFG 4 without a pack */
+static const char *running_name(int32_t generator) {
+    if (generator == VIU_GEN_LSFG4 && access(VIU_PACK_PATH, R_OK) != 0)
+        return "MOTION (no LSFG 4 pack)";
+    return viu_generator_name((uint32_t)generator);
+}
+
+static int pack_stopped(uint32_t state) {
+    return state == NG_PACK_REFUSED || state == NG_PACK_UNFIT;
+}
+
+/* The LSFG 4 pack's report lies in the core's own memory; struct ng_pace says where */
+static void poll_pack(uint32_t pid, const struct ng_shared *s) {
+    struct ng_pace pace;
+    struct ng_pack_report r;
+    uint64_t at;
+    if (viu_mem_read(pid, g_eng.shared_at + NG_PACE_OFFSET, &pace, sizeof(pace)) != 0)
+        return;
+    at = ng_pace_report_at(&pace, s->region, s->region_bytes);
+    if (!at || viu_mem_read(pid, at + offsetof(struct ng_pace_report, pack), &r, sizeof(r)) != 0)
+        return;
+    if (g_eng.cfg_sent.generator == VIU_GEN_LSFG4 &&
+        (r.state != g_eng.telem.pack_state || r.why != g_eng.telem.pack_why)) {
+        if (pack_stopped(r.state))
+            viu_log("WARN", "lsfg4: not running, MOTION instead: %s (state=%u why=%u detail=%d)",
+                    viu_fsr3_pack_why(r.why), r.state, r.why, r.detail);
+        else if (r.state == NG_PACK_ON)
+            viu_log("OK", "lsfg4: running (%ux%u pack, %u passes, %llu MB)", r.frame_w, r.frame_h,
+                    r.passes, (unsigned long long)(r.images_bytes >> 20));
+    }
+    g_eng.telem.pack_state  = r.state;
+    g_eng.telem.pack_why    = r.why;
+    g_eng.telem.pack_frames = r.generated;
 }
 
 static void set_msg(const char *msg) {
@@ -427,7 +483,7 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
     g_eng.is_pro          = is_pro ? 1 : 0;
     g_eng.active_mode     = (cfg && cfg->fsr3_mode <= 3u) ? cfg->fsr3_mode : 0u;
     g_eng.telem.mode      = g_eng.active_mode;
-    g_eng.telem.generator = (cfg && cfg->fsr3_generator <= VIU_GEN_FSR3) ? cfg->fsr3_generator : VIU_GEN_FSR3;
+    g_eng.telem.generator = (cfg && cfg->fsr3_generator <= VIU_GEN_LSFG4) ? cfg->fsr3_generator : VIU_GEN_FSR3;
 
     /* Wait for rtld to populate sceVideoOutRegisterBuffers2 GOT slot before holding */
     for (tries = 0; tries < 200u; tries++) {
@@ -476,10 +532,10 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
             viu_proc_resume(pid);
             if (viu_mem_read(pid, shared_at, &sh, sizeof(sh)) == 0 &&
                 sh.magic == NG_SHARED_MAGIC && sh.state == NG_ST_RUNNING) {
-                const char *gen_name = (sh.cfg.generator == 0) ? "MOTION" : "FSR 3.1";
+                const char *gen_name = viu_generator_name((uint32_t)sh.cfg.generator);
                 g_eng.state = VIU_FSR3_RUNNING;
                 g_eng.telem.state = VIU_FSR3_RUNNING;
-                g_eng.telem.generator = (sh.cfg.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
+                g_eng.telem.generator = (uint32_t)sh.cfg.generator;
                 memcpy(&g_eng.cfg_sent, (const void *)&sh.cfg, sizeof(g_eng.cfg_sent));
                 if (cfg)
                     viu_fsr3_mark_dirty(cfg);
@@ -580,6 +636,10 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
         fail_eng("Failed staging core.img");
         return 0;
     }
+    if (access(VIU_PACK_PATH, R_OK) == 0)
+        viu_log("INFO", "lsfg4: pack found (%s)", VIU_PACK_PATH);
+    else if (g_eng.telem.generator == VIU_GEN_LSFG4)
+        viu_notify("VI-unlock: LSFG 4 needs your own pack at %s before GTA VI starts. MOTION runs instead.", VIU_PACK_PATH);
     g_eng.image_sum = fnv1a_64(VIU_FSR3_CORE_IMG, VIU_FSR3_CORE_IMG_LEN);
 
     int code_ok = 0;
@@ -619,7 +679,7 @@ int viu_fsr3_arm(uint32_t pid, long long start_us, uint64_t base,
     g_eng.telem.state = VIU_FSR3_WAIT_REG;
     g_eng.state_t0_ms = viu_uptime_ms();
     {
-        const char *gen_name = (g_eng.telem.generator == VIU_GEN_MOTION) ? "MOTION" : "FSR 3.1";
+        const char *gen_name = viu_generator_name(g_eng.telem.generator);
         char msg[96];
         snprintf(msg, sizeof(msg), "%s armed; waiting for display", gen_name);
         set_msg(msg);
@@ -789,7 +849,11 @@ static int install_core_hooks(uint32_t pid, long long start_us, uint64_t base,
     g_eng.state       = VIU_FSR3_WAIT_LOAD;
     g_eng.telem.state = VIU_FSR3_WAIT_LOAD;
     g_eng.state_t0_ms = viu_uptime_ms();
-    set_msg((g_eng.telem.generator == VIU_GEN_MOTION) ? "Loading MOTION GPU core" : "Loading FSR 3.1 GPU core");
+    {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "Loading %s GPU core", viu_generator_name(g_eng.telem.generator));
+        set_msg(msg);
+    }
     viu_log("OK", "fsr3: hooked sceAgcDcbSetFlip GOT 0x%llx; waiting for core load",
             (unsigned long long)flip_slot);
     return 1;
@@ -890,10 +954,10 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
 
             g_eng.state           = VIU_FSR3_RUNNING;
             g_eng.telem.state     = VIU_FSR3_RUNNING;
-            g_eng.telem.generator = (g_eng.cfg_sent.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
+            g_eng.telem.generator = (uint32_t)g_eng.cfg_sent.generator;
             g_eng.state_t0_ms     = now;
             {
-                const char *gen_name = (g_eng.cfg_sent.generator == 0) ? "MOTION" : "FSR 3.1";
+                const char *gen_name = running_name(g_eng.cfg_sent.generator);
                 char msg[96];
                 snprintf(msg, sizeof(msg), "%s Active", gen_name);
                 set_msg(msg);
@@ -923,10 +987,10 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
                           &next, sizeof(next)) == 0) {
                 int gen_changed = (next.generator != g_eng.cfg_sent.generator);
                 g_eng.cfg_sent = next;
-                g_eng.telem.generator = (next.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
+                g_eng.telem.generator = (uint32_t)next.generator;
                 g_eng.cfg_dirty = 0;
                 if (gen_changed) {
-                    const char *gen_name = (next.generator == 0) ? "MOTION" : "FSR 3.1";
+                    const char *gen_name = running_name(next.generator);
                     char msg[96];
                     snprintf(msg, sizeof(msg), "%s Active", gen_name);
                     set_msg(msg);
@@ -951,7 +1015,7 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
         if (viu_mem_read(pid, g_eng.shared_at, &s, sizeof(s)) != 0)
             return;
 
-        g_eng.telem.generator   = (g_eng.cfg_sent.generator == 0) ? VIU_GEN_MOTION : VIU_GEN_FSR3;
+        g_eng.telem.generator   = (uint32_t)g_eng.cfg_sent.generator;
         g_eng.telem.mode        = (s.mode_live > 0u) ? (s.mode_live - 1u) : g_eng.active_mode;
         g_eng.telem.game_fps    = s.fps[0];
         g_eng.telem.gen_fps     = s.fps[1];
@@ -962,6 +1026,7 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
         g_eng.telem.mix_frames  = s.mix_frames;
         g_eng.telem.fsr3_state  = s.fsr3_state;
         g_eng.telem.fail_code   = s.fail;
+        poll_pack(pid, &s);
 
         if (s.state == NG_ST_FAILED) {
             char msg[96];
@@ -977,9 +1042,10 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
 
         if (now - g_eng.last_log_ms >= 5000ul) {
             g_eng.last_log_ms = now;
-            viu_log("INFO", "fsr3: live [%s] (%u -> %u FPS, +%u gen, fsr3=%u, warp=%u, mix=%u, ui=%u, hdr=%u, upscaler=%u)",
-                    (g_eng.cfg_sent.generator == 0) ? "MOTION" : "FSR3",
+            viu_log("INFO", "fsr3: live [%s] (%u -> %u FPS, +%u gen, fsr3=%u, warp=%u, mix=%u, lsfg4=%u, ui=%u, hdr=%u, upscaler=%u)",
+                    viu_generator_name((uint32_t)g_eng.cfg_sent.generator),
                     s.fps[0], s.fps[2], s.fps[1], s.fsr3_generated, s.warp_frames, s.mix_frames,
+                    g_eng.telem.pack_frames,
                     g_eng.telem.ui_masks_on, s.hdr_on, g_eng.telem.upscaler_calls);
         }
 
@@ -1014,9 +1080,13 @@ void viu_fsr3_tick(uint32_t pid, long long start_us, uint64_t base,
         if (s.fps[2] > 0u) {
             char msg[96];
             const char *gen_name = !g_eng.cfg_sent.enabled ? "FG Off"
-                                 : (g_eng.cfg_sent.generator == 0) ? "MOTION" : "FSR 3.1";
-            snprintf(msg, sizeof(msg), "%s: %u -> %u FPS%s",
-                     gen_name, s.fps[0], s.fps[2], s.hdr_on ? " (HDR)" : "");
+                                 : viu_generator_name((uint32_t)g_eng.cfg_sent.generator);
+            if (g_eng.cfg_sent.enabled && g_eng.cfg_sent.generator == VIU_GEN_LSFG4 && pack_stopped(g_eng.telem.pack_state))
+                snprintf(msg, sizeof(msg), "MOTION: %u -> %u FPS (LSFG 4 off: %s)",
+                         s.fps[0], s.fps[2], viu_fsr3_pack_why(g_eng.telem.pack_why));
+            else
+                snprintf(msg, sizeof(msg), "%s: %u -> %u FPS%s",
+                         gen_name, s.fps[0], s.fps[2], s.hdr_on ? " (HDR)" : "");
             set_msg(msg);
         }
     }

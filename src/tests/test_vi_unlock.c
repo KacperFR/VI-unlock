@@ -37,6 +37,11 @@ static void test_config_and_fsr3_mapping(void) {
 
     assert(viu_config_set_kv(&cfg, "generator", "1") == 0);
     assert(cfg.fsr3_generator == VIU_GEN_FSR3);
+    assert(viu_config_set_kv(&cfg, "fsr3_generator", "2") == 0);
+    assert(cfg.fsr3_generator == VIU_GEN_LSFG4);
+    viu_fsr3_fill_cfg(&ng, &cfg);
+    assert(ng.generator == 2); /* LSFG 4 */
+    assert(strcmp(viu_generator_name(cfg.fsr3_generator), "LSFG 4") == 0);
     assert(viu_config_set_kv(&cfg, "fsr3_generator", "9") == 0);
     assert(cfg.fsr3_generator == VIU_GEN_FSR3);
     assert(viu_config_set_kv(&cfg, "fsr3_generator", "0") == 0);

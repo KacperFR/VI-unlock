@@ -209,8 +209,8 @@ function mkRange(k,min,max,step,unit,l){
 function draw(){
   const m=document.getElementById('mainRows');m.innerHTML='';
   addRow(m,'Enable Frame Gen','Turn on before launching GTA VI; toggle live in-game',mkSwitch('fsr3_enabled','Frame Gen'));
-  addRow(m,'Generator','FSR 3.1 uses least GPU time; MOTION uses native motion vectors (live)',mkBtns('fsr3_generator',[
-    [0,'MOTION'],[1,'FSR 3.1']
+  addRow(m,'Generator','FSR 3.1 uses least GPU time; MOTION uses native motion vectors; LSFG 4 needs your own pack, in place before the game starts (live)',mkBtns('fsr3_generator',[
+    [0,'MOTION'],[1,'FSR 3.1'],[2,'LSFG 4']
   ],'Generator'));
   addRow(m,'Frame rate mode','30\u219260 for 60Hz/Base PS5, 40/60\u2192120 for 120Hz',mkBtns('fsr3_mode',[
     [0,'30\u219260',{fsr3_enabled:1,fsr3_anti_lag:0,fps:30}],
@@ -247,7 +247,7 @@ function fmtBench(){
   const avgN=(n.reduce((a,b)=>a+b,0)/n.length).toFixed(1);
   const sr=[...o].sort((a,b)=>a-b);
   const l1=sr[Math.max(0,Math.floor(sr.length*0.01))];
-  const gen=(cfg.fsr3_generator===0?'MOTION':'FSR 3.1');
+  const gen=(['MOTION','FSR 3.1','LSFG 4'][cfg.fsr3_generator]||'FSR 3.1')+(cfg.fsr3_generator===2&&(st.fsr3||{}).pack_state!==3?' (MOTION running)':'');
   return 'VI-unlock v'+(st.version||'')+' ['+gen+'] ('+s+'s) | '+(st.is_pro?'PS5 Pro':'PS5')+' FW '+(st.fw||'?')+' | GTA VI '+(st.game_ver||'?')+
     '\nOutput FPS: avg '+avgO+' | 1% low '+l1+' | min '+sr[0]+' | max '+sr[sr.length-1]+
     '\nNative FPS: avg '+avgN+' | Peak temp: CPU '+pkC+'\u00b0C / SoC '+pkS+'\u00b0C';

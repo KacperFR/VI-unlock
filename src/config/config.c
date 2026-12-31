@@ -34,9 +34,13 @@ void viu_config_defaults(struct viu_config *cfg) {
     cfg->web_port        = VIU_DEFAULT_PORT;
 }
 
+const char *viu_generator_name(uint32_t generator) {
+    return generator == VIU_GEN_MOTION ? "MOTION" : generator == VIU_GEN_LSFG4 ? "LSFG 4" : "FSR 3.1";
+}
+
 void viu_config_clamp(struct viu_config *cfg) {
     cfg->fsr3_enabled  = cfg->fsr3_enabled ? 1u : 0u;
-    if (cfg->fsr3_generator > VIU_GEN_FSR3) cfg->fsr3_generator = VIU_GEN_FSR3;
+    if (cfg->fsr3_generator > VIU_GEN_LSFG4) cfg->fsr3_generator = VIU_GEN_FSR3;
     if (cfg->fsr3_mode > VIU_MODE_UNLOCKED) cfg->fsr3_mode = VIU_MODE_30_TO_60;
     if (cfg->fsr3_anti_ghost > 2u) cfg->fsr3_anti_ghost = 1u;
     if (cfg->fsr3_ui_masks > 2u)   cfg->fsr3_ui_masks = 1u;

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Fetch the GPL-3.0 PS5 FSR 3.1 core binary, verify SHA256, apply VI-unlock HUD/branding
+"""Fetch the GPL-3.0 PS5 FSR 3.1 / LSFG 4 core binary, verify SHA256, apply VI-unlock HUD/branding
 restyle patches, and emit src/gen_fsr3_blobs.h.
 
-Credit: PS5 FSR 3.1 core engine from ps5-fgng (GPL-3.0-or-later).
+Credit: PS5 FSR 3.1 core engine and LSFG 4 graph pack runner from ps5-fgng
+(GPL-3.0-or-later). The core carries nothing of Lossless Scaling: LSFG 4 runs only from
+a pack file the user makes from their own copy.
 """
 import hashlib
 import os
@@ -10,8 +12,8 @@ import struct
 import sys
 import urllib.request
 
-CORE_URL = "https://github.com/Swordpdf/ps5-fgng/releases/download/v1.0.0/ps5-fg-ng-1.0.0.elf"
-CORE_SHA256 = "9b79acc5b03b15d8e711c2a06d507e2817a5af99eeb4b23b517629880c884156"
+CORE_URL = "https://github.com/Swordpdf/ps5-fgng/releases/download/v1.0.0/ps5-fg-ng-1.0.0-lsfg4.elf"
+CORE_SHA256 = "14d3dd14358d66d9eb28c3e7163890781738f6af61247ebde5f914cb271929a0"
 
 NG_CORE_MAGIC = 0x3145524F43474E35
 PLACEHOLDERS = {
@@ -33,25 +35,56 @@ WANT_SYMS = (
 # - Skip the upstream startup intro logo completely (jz -> jmp+nop)
 # - Reposition optional FPS HUD cleanly to top-right corner (Y=48, X=1480<<scale)
 # - Clean color-coded FPS readout: white native | cyan "+gen" | emerald ">out"
+# - Read the LSFG 4 pack from VI-unlock's own folder
+# - Make LSFG 4 a generator of its own (below)
+CORE_FONT_OFFSET = 0x68e10
+
+# core/show.c gen_pick. Upstream runs the pack in MOTION's place whenever its file is there
+# (generator 0 = LSFG 4 or MOTION, 1 = FSR 3.1). Here: 0 = MOTION, 1 = FSR 3.1, 2 = LSFG 4,
+# with MOTION still taking over when the pack cannot run. Same 75 bytes, same registers out:
+# r13d = wanted generator (1 MOTION, 2 FSR 3.1, 3 pack), bl = "MOTION is the fallback".
+#     mov  r13d, [generator]      ; mov [rbp-0x3c], edx
+#     cmp  r13d, 2                ; je  pack
+#     call pack_unchosen          ; dec r13d ; jne tail          (0: MOTION)
+#     call fsr3_fallback          ; cmp eax, 1 ; setae bl ; adc r13d, 1 ; jmp end
+#   pack:
+#     mov  rdi, rbx               ; call pack_watch ; call pack_fallback
+#     neg  eax                    ; sbb r13d, r13d
+#   tail:
+#     lea  r13d, [r13 + r13 + 3]  ; call fsr3_unchosen ; mov bl, 1 ; nop ; nop
+#   end:
+GEN_PICK_OLD = bytes.fromhex(
+    "833d6c950800018955c4751ce866910100e841b2000031db85c00f95c341bd02"
+    "0000004129ddeb23e8eab100004889dfe892920100e8ad91010031c985c00f94"
+    "c1448d2c4d01000000b301"
+)
+GEN_PICK_NEW = bytes.fromhex(
+    "448b2d6c9508008955c44183fd02741be86291010041ffcd7523e838b2000083"
+    "f8010f93c34183d501eb204889dfe894920100e8af910100f7d84519ed478d6c"
+    "2d03e8d0b10000b3019090"
+)
+
 CORE_PATCHES = (
-    (0x1a8c7, b"PS5 FGNG",                      b"VIUNLOCK"),
-    (0x1ad0f, bytes.fromhex("0f8417020000"),    bytes.fromhex("e91802000090")),
-    (0x1a513, struct.pack("<I", 215),           struct.pack("<I", 48)),
-    (0x1a526, struct.pack("<I", 64),            struct.pack("<I", 1480)),
-    (0x1a5da, bytes.fromhex("41b802000000"),    bytes.fromhex("41b803000000")),
-    (0x1a601, bytes.fromhex("41b901000000"),    bytes.fromhex("41b903000000")),
-    (0x1a61c, bytes.fromhex("41b802000000"),    bytes.fromhex("41b804000000")),
-    (0x1a63c, bytes.fromhex("41b901000000"),    bytes.fromhex("41b904000000")),
-    (0x201a4, b"R \x00",                        b"  \x00"),
-    (0x2000e, b"G \x00",                        b"+ \x00"),
-    (0x20141, b"T \x00",                        b"~ \x00"),
-    (0x1a078, bytes.fromhex("f2f4faff"),        bytes.fromhex("ffffffff")),
-    (0x1a08a, bytes.fromhex("b0b6ccff"),        bytes.fromhex("8eb4d8ff")),
-    (0x1a09c, bytes.fromhex("6edcffff"),        bytes.fromhex("38e8f5ff")),
-    (0x1a0ae, bytes.fromhex("ffc460ff"),        bytes.fromhex("34e699ff")),
-    (0x1a0d2, bytes.fromhex("ff78e6ff"),        bytes.fromhex("38e8f5ff")),
-    (0x1a1a5, bytes.fromhex("ff78e600"),        bytes.fromhex("38e8f500")),
-    (0x1a203, bytes.fromhex("ffc46000"),        bytes.fromhex("34e69900")),
+    (0x06cd9, GEN_PICK_OLD,                     GEN_PICK_NEW),
+    (0x23574, b"/data/ps5-fg-ng/lsfg4.ngp\x00", b"/data/vi-unlock/lsfg4.ngp\x00"),
+    (0x1ab77, b"PS5 FGNG",                      b"VIUNLOCK"),
+    (0x1ae9f, bytes.fromhex("0f8417020000"),    bytes.fromhex("e91802000090")),
+    (0x1a7b3, struct.pack("<I", 215),           struct.pack("<I", 48)),
+    (0x1a7c6, struct.pack("<I", 64),            struct.pack("<I", 1480)),
+    (0x1a87a, bytes.fromhex("41b802000000"),    bytes.fromhex("41b803000000")),
+    (0x1a8a1, bytes.fromhex("41b901000000"),    bytes.fromhex("41b903000000")),
+    (0x1a8bc, bytes.fromhex("41b802000000"),    bytes.fromhex("41b804000000")),
+    (0x1a8dc, bytes.fromhex("41b901000000"),    bytes.fromhex("41b904000000")),
+    (0x237b4, b"R \x00",                        b"  \x00"),
+    (0x23618, b"G \x00",                        b"+ \x00"),
+    (0x23751, b"T \x00",                        b"~ \x00"),
+    (0x1a318, bytes.fromhex("f2f4faff"),        bytes.fromhex("ffffffff")),
+    (0x1a32a, bytes.fromhex("b0b6ccff"),        bytes.fromhex("8eb4d8ff")),
+    (0x1a33c, bytes.fromhex("6edcffff"),        bytes.fromhex("38e8f5ff")),
+    (0x1a34e, bytes.fromhex("ffc460ff"),        bytes.fromhex("34e699ff")),
+    (0x1a372, bytes.fromhex("ff78e6ff"),        bytes.fromhex("38e8f5ff")),
+    (0x1a445, bytes.fromhex("ff78e600"),        bytes.fromhex("38e8f500")),
+    (0x1a4a3, bytes.fromhex("ffc46000"),        bytes.fromhex("34e69900")),
 )
 
 
@@ -67,7 +100,7 @@ def load_elf(cache_path: str) -> bytes:
             return data
         print(f"Cached {cache_path} SHA256 mismatch; re-downloading...", file=sys.stderr)
     os.makedirs(os.path.dirname(os.path.abspath(cache_path)), exist_ok=True)
-    print(f"Downloading FSR 3.1 core source...", file=sys.stderr)
+    print(f"Downloading FSR 3.1 / LSFG 4 core...", file=sys.stderr)
     req = urllib.request.Request(CORE_URL, headers={"User-Agent": "VI-unlock-Build"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = resp.read()
@@ -97,7 +130,7 @@ def apply_vi_restyle(core: bytes) -> bytes:
         font_data = ff.read()
     if len(font_data) != 96 * 160:
         raise RuntimeError(f"Invalid vi_font.bin size: {len(font_data)}")
-    buf[0x65800 : 0x65800 + 91 * 160] = font_data[: 91 * 160]
+    buf[CORE_FONT_OFFSET : CORE_FONT_OFFSET + 91 * 160] = font_data[: 91 * 160]
     return bytes(buf)
 
 
